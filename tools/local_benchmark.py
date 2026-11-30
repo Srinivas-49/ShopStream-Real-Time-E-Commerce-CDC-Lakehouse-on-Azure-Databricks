@@ -51,9 +51,22 @@ def timed(fn):
     return out, round(time.perf_counter() - t, 2)
 
 
-def last_merge_metrics(table):
-    m = spark.sql(f"DESCRIBE HISTORY {table} LIMIT 1").first().operationMetrics
-    return {k: int(m.get(k, 0)) for k in ("numTargetRowsInserted", "numTargetRowsUpdated", "numTargetRowsDeleted")}
+def table_version(table):
+    return spark.sql(f"DESCRIBE HISTORY {table} LIMIT 1").first().version
+
+
+def merge_metrics_since(table, version):
+    keys = ("numTargetRowsInserted", "numTargetRowsUpdated", "numTargetRowsDeleted")
+    commits = (spark.sql(f"DESCRIBE HISTORY {table}")
+               .where(f"version > {version} AND operation = 'MERGE'").collect())
+    totals = {k: sum(int(c.operationMetrics.get(k, 0)) for c in commits) for k in keys}
+    return {**totals, "merge_commits": len(commits)}
+
+
+def rows_changed_since(table, version):
+    before = spark.sql(f"SELECT * FROM {table} VERSION AS OF {version}")
+    after = spark.table(table)
+    return before.exceptAll(after).count() + after.exceptAll(before).count()
 
 
 spec = TABLES["orders"]
@@ -104,8 +117,9 @@ def process(bronze, label):
             "rule_counts": {k: v for k, v in counts.items() if v}}
 
 
+v0 = table_version("orders")
 r1, s1 = timed(lambda: process(batch1, "initial"))
-R["batch1"] = {**r1, "seconds": s1, "msgs_per_s": round(R["batch1_messages"] / s1), **last_merge_metrics("orders")}
+R["batch1"] = {**r1, "seconds": s1, "msgs_per_s": round(R["batch1_messages"] / s1), **merge_metrics_since("orders", v0)}
 
 upd = (base.filter(F.col("order_id") % 5 == 0).filter(F.col("order_id") % 200 != 0)
        .withColumn("status", F.element_at(STATUSES, (F.col("order_id") % 4 + 2).cast("int")))
@@ -118,11 +132,14 @@ stale = (base.filter(F.col("order_id") % 5 == 0).filter(F.col("order_id") % 200 
          .withColumn("status", F.lit("CANCELLED")).withColumn("lsn", F.col("lsn") + 1))
 batch2 = debezium(upd.unionByName(dels).unionByName(dups2).unionByName(stale), "op").cache()
 R["batch2_messages"] = batch2.count()
+v1 = table_version("orders")
 r2, s2 = timed(lambda: process(batch2, "incremental"))
-R["batch2"] = {**r2, "seconds": s2, "msgs_per_s": round(R["batch2_messages"] / s2), **last_merge_metrics("orders")}
+R["batch2"] = {**r2, "seconds": s2, "msgs_per_s": round(R["batch2_messages"] / s2), **merge_metrics_since("orders", v1)}
 
+v2 = table_version("orders")
 r3, s3 = timed(lambda: process(batch2, "replay"))
-R["replay"] = {"seconds": s3, **last_merge_metrics("orders")}
+R["replay"] = {"seconds": s3, **merge_metrics_since("orders", v2), "rows_changed": rows_changed_since("orders", v2)}
+assert R["replay"]["rows_changed"] == 0, R["replay"]
 assert R["replay"]["numTargetRowsInserted"] == 0 and R["replay"]["numTargetRowsUpdated"] == 0, R["replay"]
 
 all_events = parse_debezium(batch1.unionByName(batch2), COLS)
@@ -159,17 +176,20 @@ _, t_c1 = timed(lambda: merge_scd2(spark, c1, "customers", ["customer_id"], TRAC
 changed = c1.filter(F.col("customer_id") % 20 == 0).withColumn("city", F.lit("London")) \
     .withColumn("_seq", F.col("_seq") + 10_000_000).withColumn("_op", F.lit("u")) \
     .withColumn("_event_ts", F.to_timestamp(F.lit("2026-11-15 00:00:00"))).cache()
+vc1 = table_version("customers")
 _, t_c2 = timed(lambda: merge_scd2(spark, changed, "customers", ["customer_id"], TRACK))
-m_c2 = last_merge_metrics("customers")
+m_c2 = merge_metrics_since("customers", vc1)
 before_replay = spark.table("customers").count()
+vc2 = table_version("customers")
 _, t_c3 = timed(lambda: merge_scd2(spark, changed, "customers", ["customer_id"], TRACK))
 after_replay = spark.table("customers").count()
 multi_current = spark.table("customers").filter("is_current").groupBy("customer_id").count().filter("count > 1").count()
 R["scd2"] = {"customers": C, "initial_s": t_c1, "changed": changed.count(), "change_s": t_c2,
              "versions_closed": m_c2["numTargetRowsUpdated"], "versions_inserted": m_c2["numTargetRowsInserted"],
              "replay_s": t_c3, "replay_rows_added": after_replay - before_replay,
+             "replay_rows_changed": rows_changed_since("customers", vc2),
              "keys_with_multiple_current": multi_current, "total_rows": after_replay}
-assert R["scd2"]["replay_rows_added"] == 0 and multi_current == 0, R["scd2"]
+assert R["scd2"]["replay_rows_added"] == 0 and R["scd2"]["replay_rows_changed"] == 0 and multi_current == 0, R["scd2"]
 
 print(json.dumps(R, indent=2))
 if args.out:
