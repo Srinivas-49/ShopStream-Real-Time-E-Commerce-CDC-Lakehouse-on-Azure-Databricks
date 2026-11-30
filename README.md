@@ -34,7 +34,7 @@
 |---|---|
 | **Problem** | Commerce data lives in systems that change at different speeds and fail in different ways. An OLTP database mutates orders and customers in place. A clickstream re-delivers, reorders and corrupts events. APIs rate-limit and paginate. Partner SQL databases only expose rowversions or Change Tracking. Files change schema without notice. Analytics built on top of that is late, duplicated and impossible to audit. |
 | **Solution** | A medallion lakehouse on **Delta Lake and Unity Catalog**. Every source enters through the ingestion pattern that fits it, and every write is **idempotent and ordered by source sequence**. History is kept as **SCD Type 2**. Data is governed by **contracts, quarantine and a publishing gate**, and the whole platform is deployed as **Databricks Asset Bundles** through a CI/CD promotion path. |
-| **Outcome** | **~39k CDC messages/s** on a laptop-class 10-core Spark, **0 correctness mismatches** against an independently computed truth, **0 rows changed on replay**, **9,000 out-of-order events ignored**, and **0 dimension keys with more than one current version**. Every number is reproducible with one command. |
+| **Outcome** | **1.02 million CDC events applied at ~126,500 events/s** on a 10-core Spark, with **0 correctness mismatches and 0 duplicate keys across 995,000 orders** against an independently computed truth. **0 rows changed on replay**, **45,000 out-of-order events ignored**, and SCD2 on **500,000 customers** with **0 keys holding more than one current version**. Every number is reproducible with one command. |
 
 ### Capability map
 
@@ -262,10 +262,10 @@ These invariants are enforced in code and verified by assertions in the benchmar
 | # | Invariant | Mechanism | Verified by |
 |---|---|---|---|
 | I1 | **Exactly one row per key** in SCD1 tables | `row_number()` by LSN inside the batch + keyed `MERGE` | `orders_duplicate_keys = 0` |
-| I2 | **Monotonic state**: an older event never overwrites a newer one | `WHEN MATCHED AND s._seq > t._seq` | `stale_events_ignored = 9,000`, `orders_mismatches = 0` |
+| I2 | **Monotonic state**: an older event never overwrites a newer one | `WHEN MATCHED AND s._seq > t._seq` | `stale_events_ignored = 45,000`, `orders_mismatches = 0` (1M run) |
 | I3 | **Idempotent replay**: re-delivery changes nothing | Sequence guard + checkpointed offsets | replay: 0 inserted / 0 updated / 0 deleted |
 | I4 | **One current version per SCD2 key** | Hash comparison + single-statement close-and-insert `MERGE` | `keys_with_multiple_current = 0` |
-| I5 | **No silent loss**: every message lands in Silver, the quarantine or the malformed count | Rule engine with a central quarantine + per-rule metrics | 204,000 parsed = 202,000 valid + 2,000 quarantined; 200 malformed accounted for |
+| I5 | **No silent loss**: every message lands in Silver, the quarantine or the malformed count | Rule engine with a central quarantine + per-rule metrics | 1,021,000 messages = 1,010,000 valid + 10,000 quarantined + 1,000 malformed (1M run) |
 | I6 | **No gaps in the log** | Kafka offset continuity per partition, Bronze vs Silver reconciliation | [`26_pipeline_integrity_checks.py`](notebooks/26_pipeline_integrity_checks.py) |
 | I7 | **Consumers only see validated data** | Publish gate between Gold and serving | [`17_dq_gate.py`](notebooks/17_dq_gate.py) |
 
@@ -275,21 +275,35 @@ These invariants are enforced in code and verified by assertions in the benchmar
 
 Measured with the project's own CDC and data-quality modules ([`src/shopstream`](src/shopstream)) on **Spark 3.5.3 + Delta Lake 3.2.1, 10 cores, local mode**. The workload is deliberately dirty: 2% re-delivered duplicates, 0.5% rule violations, 0.1% malformed JSON, deletes, and stale events with older LSNs.
 
+### Scale run: 1 million CDC events
+
 | Stage | Messages | Time | Throughput | Inserted | Updated | Deleted | Outcome |
 |---|---:|---:|---:|---:|---:|---:|---|
-| Initial load | 204,200 | 5.22 s | **39,119 msg/s** | 199,000 | 0 | 0 | 2,000 quarantined · 200 malformed |
-| Incremental | 53,000 | 2.46 s | **21,545 msg/s** | 0 | 41,000 | 0 | soft deletes · 9,000 stale ignored |
-| Replay | 53,000 | 1.76 s | — | 0 | 0 | 0 | **idempotent** |
-| SCD2 initial | 100,000 | 2.04 s | — | 100,000 | — | — | |
-| SCD2 change (5%) | 5,000 | 1.73 s | — | 5,000 | 5,000 closed | — | 0 multi-current keys |
-| SCD2 replay | 5,000 | 0.91 s | — | 0 | 0 | — | **idempotent** |
+| Initial load | **1,021,000** | 8.07 s | **126,518 msg/s** | 995,000 | 0 | 0 | 10,000 quarantined · 1,000 malformed |
+| Incremental | 265,000 | 4.22 s | **62,796 msg/s** | 0 | 205,000 | 0 | soft deletes · **45,000 stale ignored** |
+| Replay | 265,000 | 2.88 s | — | 0 | 0 | 0 | **idempotent** |
+| SCD2 initial | 500,000 | 3.02 s | — | 500,000 | — | — | |
+| SCD2 change (5%) | 25,000 | 3.28 s | — | 25,000 | 25,000 closed | — | **0 multi-current keys** |
+| SCD2 replay | 25,000 | 1.52 s | — | 0 | 0 | — | **idempotent** |
+
+Correctness: **0 mismatches** and **0 duplicate keys** across 995,000 orders, checked against an independently computed truth. Raw output: [`docs/benchmarks/local_benchmark_1m_results.json`](docs/benchmarks/local_benchmark_1m_results.json)
 
 ```bash
-pip install -r requirements-dev.txt
-python tools/local_benchmark.py --orders 200000 --customers 100000 --out docs/benchmarks/local_benchmark_results.json
+python tools/local_benchmark.py --orders 1000000 --customers 500000 --out docs/benchmarks/local_benchmark_1m_results.json
 ```
 
-Raw output: [`docs/benchmarks/local_benchmark_results.json`](docs/benchmarks/local_benchmark_results.json). On-cluster throughput and end-to-end latency per micro-batch come from `StreamingQueryProgress` in [`25_streaming_benchmark.py`](notebooks/25_streaming_benchmark.py), driven by [`tools/load_test_producer.py`](tools/load_test_producer.py).
+### Baseline run: 200,000 orders
+
+| Stage | Messages | Time | Throughput | Inserted | Updated | Deleted | Outcome |
+|---|---:|---:|---:|---:|---:|---:|---|
+| Initial load | 204,200 | 5.22 s | 39,119 msg/s | 199,000 | 0 | 0 | 2,000 quarantined · 200 malformed |
+| Incremental | 53,000 | 2.46 s | 21,545 msg/s | 0 | 41,000 | 0 | soft deletes · 9,000 stale ignored |
+| Replay | 53,000 | 1.76 s | — | 0 | 0 | 0 | idempotent |
+| SCD2 change (5% of 100,000) | 5,000 | 1.73 s | — | 5,000 | 5,000 closed | — | 0 multi-current keys |
+
+Throughput rises with volume because fixed costs (Spark job scheduling, Delta commit, `MERGE` planning) are amortised over more rows. At 1M the per-row cost dominates, which is the more representative figure.
+
+Baseline raw output: [`docs/benchmarks/local_benchmark_results.json`](docs/benchmarks/local_benchmark_results.json). On-cluster throughput and end-to-end latency per micro-batch come from `StreamingQueryProgress` in [`25_streaming_benchmark.py`](notebooks/25_streaming_benchmark.py), driven by [`tools/load_test_producer.py`](tools/load_test_producer.py).
 
 ---
 
