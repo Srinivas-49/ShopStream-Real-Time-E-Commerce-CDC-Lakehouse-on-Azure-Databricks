@@ -19,20 +19,30 @@ p = argparse.ArgumentParser()
 p.add_argument("--orders", type=int, default=200_000)
 p.add_argument("--customers", type=int, default=100_000)
 p.add_argument("--out", default=None, help="write results JSON here")
+p.add_argument("--master", default="local[*]", help="Spark master; local[*] uses every core")
+p.add_argument("--shuffle-partitions", type=int, default=None, help="default: 2 x cores")
+p.add_argument("--driver-memory", default="6g")
+p.add_argument("--deletion-vectors", choices=["on", "off"], default="on")
 args = p.parse_args()
+shuffle_partitions = args.shuffle_partitions or 2 * (os.cpu_count() or 2)
+table_props = ("TBLPROPERTIES ('delta.enableDeletionVectors' = 'true')"
+               if args.deletion_vectors == "on" else "")
 
 wh = tempfile.mkdtemp(prefix="shopstream_bench_")
 spark = configure_spark_with_delta_pip(
-    SparkSession.builder.master("local[2]").appName("shopstream-benchmark")
+    SparkSession.builder.master(args.master).appName("shopstream-benchmark")
     .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")
     .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")
     .config("spark.sql.warehouse.dir", wh)
-    .config("spark.sql.shuffle.partitions", "8")
+    .config("spark.sql.shuffle.partitions", str(shuffle_partitions))
+    .config("spark.sql.adaptive.enabled", "true")
     .config("spark.ui.enabled", "false")
     .config("spark.sql.session.timeZone", "UTC")
-    .config("spark.driver.memory", "4g")).getOrCreate()
+    .config("spark.driver.memory", args.driver_memory)).getOrCreate()
 spark.sparkContext.setLogLevel("ERROR")
-R = {"spark": spark.version, "cores": os.cpu_count()}
+R = {"spark": spark.version, "cores": os.cpu_count(), "master": args.master,
+     "spark_threads": spark.sparkContext.defaultParallelism, "shuffle_partitions": shuffle_partitions,
+     "deletion_vectors": args.deletion_vectors, "driver_memory": args.driver_memory}
 
 
 def timed(fn):
@@ -77,9 +87,9 @@ malformed = spark.range(N // 1000).select(F.lit('{"broken json').alias("value"))
 batch1 = debezium(base.unionByName(dups1), "op").unionByName(malformed).cache()
 R["batch1_messages"] = batch1.count()
 
-spark.sql("""CREATE TABLE orders (order_id BIGINT, customer_id INT, status STRING, currency STRING,
+spark.sql(f"""CREATE TABLE orders (order_id BIGINT, customer_id INT, status STRING, currency STRING,
              order_ts TIMESTAMP, updated_at TIMESTAMP, is_deleted BOOLEAN, _seq BIGINT, _updated_at TIMESTAMP)
-             USING DELTA""")
+             USING DELTA {table_props}""")
 
 
 def process(bronze, label):
@@ -130,7 +140,7 @@ cspec = TABLES["customers"]
 TRACK = cspec["tracked"]
 spark.sql(f"""CREATE TABLE customers ({', '.join(f'{c} STRING' for c in TRACK)}, customer_id INT,
               _hash STRING, effective_from TIMESTAMP, effective_to TIMESTAMP, is_current BOOLEAN, _seq BIGINT)
-              USING DELTA""")
+              USING DELTA {table_props}""")
 C = args.customers
 
 

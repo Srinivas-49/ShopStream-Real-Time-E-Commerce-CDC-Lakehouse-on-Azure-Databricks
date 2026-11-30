@@ -34,7 +34,7 @@
 |---|---|
 | **Problem** | Commerce data lives in systems that change at different speeds and fail in different ways. An OLTP database mutates orders and customers in place. A clickstream re-delivers, reorders and corrupts events. APIs rate-limit and paginate. Partner SQL databases only expose rowversions or Change Tracking. Files change schema without notice. Analytics built on top of that is late, duplicated and impossible to audit. |
 | **Solution** | A medallion lakehouse on **Delta Lake and Unity Catalog**. Every source enters through the ingestion pattern that fits it, and every write is **idempotent and ordered by source sequence**. History is kept as **SCD Type 2**. Data is governed by **contracts, quarantine and a publishing gate**, and the whole platform is deployed as **Databricks Asset Bundles** through a CI/CD promotion path. |
-| **Outcome** | **1.02 million CDC events applied at ~126,500 events/s** on a 10-core Spark, with **0 correctness mismatches and 0 duplicate keys across 995,000 orders** against an independently computed truth. **0 rows changed on replay**, **45,000 out-of-order events ignored**, and SCD2 on **500,000 customers** with **0 keys holding more than one current version**. Every number is reproducible with one command. |
+| **Outcome** | **1.02 million CDC events applied at ~126,500 events/s** with Spark using only 2 threads on a 10-core laptop, with **0 correctness mismatches and 0 duplicate keys across 995,000 orders** against an independently computed truth. **0 rows changed on replay**, **45,000 out-of-order events ignored**, and SCD2 on **500,000 customers** with **0 keys holding more than one current version**. Every number is reproducible with one command. |
 
 ### Capability map
 
@@ -273,7 +273,7 @@ These invariants are enforced in code and verified by assertions in the benchmar
 
 ## Benchmarks
 
-Measured with the project's own CDC and data-quality modules ([`src/shopstream`](src/shopstream)) on **Spark 3.5.3 + Delta Lake 3.2.1, 10 cores, local mode**. The workload is deliberately dirty: 2% re-delivered duplicates, 0.5% rule violations, 0.1% malformed JSON, deletes, and stale events with older LSNs.
+Measured with the project's own CDC and data-quality modules ([`src/shopstream`](src/shopstream)) on **Spark 3.5.3 + Delta Lake 3.2.1 in local mode on a 10-core laptop**. The runs below used `local[2]` (2 Spark threads); the script now defaults to all cores (`--master local[*]`) with deletion vectors enabled. The workload is deliberately dirty: 2% re-delivered duplicates, 0.5% rule violations, 0.1% malformed JSON, deletes, and stale events with older LSNs.
 
 ### Scale run: 1 million CDC events
 
