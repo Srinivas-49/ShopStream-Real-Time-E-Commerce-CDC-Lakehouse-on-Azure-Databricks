@@ -34,7 +34,7 @@
 |---|---|
 | **Problem** | Commerce data lives in systems that change at different speeds and fail in different ways. An OLTP database mutates orders and customers in place. A clickstream re-delivers, reorders and corrupts events. APIs rate-limit and paginate. Partner SQL databases only expose rowversions or Change Tracking. Files change schema without notice. Analytics built on top of that is late, duplicated and impossible to audit. |
 | **Solution** | A medallion lakehouse on **Delta Lake and Unity Catalog**. Every source enters through the ingestion pattern that fits it, and every write is **idempotent and ordered by source sequence**. History is kept as **SCD Type 2**. Data is governed by **contracts, quarantine and a publishing gate**, and the whole platform is deployed as **Databricks Asset Bundles** through a CI/CD promotion path. |
-| **Outcome** | **1.02 million CDC events applied at ~126,500 events/s** with Spark using only 2 threads on a 10-core laptop, with **0 correctness mismatches and 0 duplicate keys across 995,000 orders** against an independently computed truth. **0 rows changed on replay**, **45,000 out-of-order events ignored**, and SCD2 on **500,000 customers** with **0 keys holding more than one current version**. Every number is reproducible with one command. |
+| **Outcome** | **5.1 million CDC events applied at ~389,000 events/s** on an Apple M4 (10 cores, Spark local mode), with **0 correctness mismatches and 0 duplicate keys across 4.98 million orders** against an independently computed truth. **Replay changed 0 rows** (verified row by row), **225,000 out-of-order events were ignored**, and SCD2 on **1 million customers** versioned 50,000 changes in 3.9 s with **0 keys holding more than one current version**. Every number is reproducible with one command. |
 
 ### Capability map
 
@@ -262,10 +262,10 @@ These invariants are enforced in code and verified by assertions in the benchmar
 | # | Invariant | Mechanism | Verified by |
 |---|---|---|---|
 | I1 | **Exactly one row per key** in SCD1 tables | `row_number()` by LSN inside the batch + keyed `MERGE` | `orders_duplicate_keys = 0` |
-| I2 | **Monotonic state**: an older event never overwrites a newer one | `WHEN MATCHED AND s._seq > t._seq` | `stale_events_ignored = 45,000`, `orders_mismatches = 0` (1M run) |
-| I3 | **Idempotent replay**: re-delivery changes nothing | Sequence guard + checkpointed offsets | replay: 0 inserted / 0 updated / 0 deleted |
+| I2 | **Monotonic state**: an older event never overwrites a newer one | `WHEN MATCHED AND s._seq > t._seq` | `stale_events_ignored = 225,000`, `orders_mismatches = 0` (5M run) |
+| I3 | **Idempotent replay**: re-delivery changes nothing | Sequence guard + checkpointed offsets | replay of 1.33M events: 0 MERGE commits, **0 rows changed** (row-level diff against the pre-replay Delta version) |
 | I4 | **One current version per SCD2 key** | Hash comparison + single-statement close-and-insert `MERGE` | `keys_with_multiple_current = 0` |
-| I5 | **No silent loss**: every message lands in Silver, the quarantine or the malformed count | Rule engine with a central quarantine + per-rule metrics | 1,021,000 messages = 1,010,000 valid + 10,000 quarantined + 1,000 malformed (1M run) |
+| I5 | **No silent loss**: every message lands in Silver, the quarantine or the malformed count | Rule engine with a central quarantine + per-rule metrics | 5,105,000 messages = 5,050,000 valid + 50,000 quarantined + 5,000 malformed (5M run) |
 | I6 | **No gaps in the log** | Kafka offset continuity per partition, Bronze vs Silver reconciliation | [`26_pipeline_integrity_checks.py`](notebooks/26_pipeline_integrity_checks.py) |
 | I7 | **Consumers only see validated data** | Publish gate between Gold and serving | [`17_dq_gate.py`](notebooks/17_dq_gate.py) |
 
@@ -273,37 +273,38 @@ These invariants are enforced in code and verified by assertions in the benchmar
 
 ## Benchmarks
 
-Measured with the project's own CDC and data-quality modules ([`src/shopstream`](src/shopstream)) on **Spark 3.5.3 + Delta Lake 3.2.1 in local mode on a 10-core laptop**. The runs below used `local[2]` (2 Spark threads); the script now defaults to all cores (`--master local[*]`) with deletion vectors enabled. The workload is deliberately dirty: 2% re-delivered duplicates, 0.5% rule violations, 0.1% malformed JSON, deletes, and stale events with older LSNs.
+Measured with the project's own CDC and data-quality modules ([`src/shopstream`](src/shopstream)) on an **Apple M4 (10 cores, 16 GB RAM), Spark 3.5.3 + Delta Lake 3.2.1 in local mode**. Deletion vectors are on, with `local[*]` and 20 shuffle partitions. The data is synthetic and deterministic, with defects injected in known proportions: 2% re-delivered duplicates, 0.5% rule violations, 0.1% malformed JSON, deletes, and stale events with older LSNs. Because the expected end state is known exactly, every run is checked against it.
 
-### Scale run: 1 million CDC events
+### Scale run: 5 million CDC events, 1 million customers
 
 | Stage | Messages | Time | Throughput | Inserted | Updated | Deleted | Outcome |
 |---|---:|---:|---:|---:|---:|---:|---|
-| Initial load | **1,021,000** | 8.07 s | **126,518 msg/s** | 995,000 | 0 | 0 | 10,000 quarantined · 1,000 malformed |
-| Incremental | 265,000 | 4.22 s | **62,796 msg/s** | 0 | 205,000 | 0 | soft deletes · **45,000 stale ignored** |
-| Replay | 265,000 | 2.88 s | — | 0 | 0 | 0 | **idempotent** |
-| SCD2 initial | 500,000 | 3.02 s | — | 500,000 | — | — | |
-| SCD2 change (5%) | 25,000 | 3.28 s | — | 25,000 | 25,000 closed | — | **0 multi-current keys** |
-| SCD2 replay | 25,000 | 1.52 s | — | 0 | 0 | — | **idempotent** |
+| Initial load | **5,105,000** | 13.13 s | **388,804 msg/s** | 4,975,000 | 0 | 0 | 50,000 quarantined · 5,000 malformed |
+| Incremental | 1,325,000 | 8.61 s | **153,891 msg/s** | 0 | 1,025,000 | 0 | soft deletes · **225,000 stale ignored** |
+| Replay | 1,325,000 | 5.83 s | — | 0 | 0 | 0 | 0 MERGE commits · **0 rows changed** |
+| SCD2 initial | 1,000,000 | 3.81 s | — | 1,000,000 | — | — | |
+| SCD2 change (5%) | 50,000 | 3.89 s | — | 50,000 | 50,000 closed | — | **0 multi-current keys** |
+| SCD2 replay | 50,000 | 1.87 s | — | 0 | 0 | — | **0 rows changed** |
 
-Correctness: **0 mismatches** and **0 duplicate keys** across 995,000 orders, checked against an independently computed truth. Raw output: [`docs/benchmarks/local_benchmark_1m_results.json`](docs/benchmarks/local_benchmark_1m_results.json)
+Correctness: **0 mismatches** and **0 duplicate keys** across 4,975,000 orders. Raw output: [`local_benchmark_5m_results.json`](docs/benchmarks/local_benchmark_5m_results.json) · machine: [`machine.txt`](docs/benchmarks/machine.txt)
 
 ```bash
-python tools/local_benchmark.py --orders 1000000 --customers 500000 --out docs/benchmarks/local_benchmark_1m_results.json
+python tools/local_benchmark.py --orders 5000000 --customers 1000000 --driver-memory 9g \
+  --out docs/benchmarks/local_benchmark_5m_results.json
 ```
 
-### Baseline run: 200,000 orders
+### Parallelism: 2 Spark threads vs all 10 cores (1M events)
 
-| Stage | Messages | Time | Throughput | Inserted | Updated | Deleted | Outcome |
-|---|---:|---:|---:|---:|---:|---:|---|
-| Initial load | 204,200 | 5.22 s | 39,119 msg/s | 199,000 | 0 | 0 | 2,000 quarantined · 200 malformed |
-| Incremental | 53,000 | 2.46 s | 21,545 msg/s | 0 | 41,000 | 0 | soft deletes · 9,000 stale ignored |
-| Replay | 53,000 | 1.76 s | — | 0 | 0 | 0 | idempotent |
-| SCD2 change (5% of 100,000) | 5,000 | 1.73 s | — | 5,000 | 5,000 closed | — | 0 multi-current keys |
+| Stage | 2 threads | 10 cores + deletion vectors | Change |
+|---|---:|---:|---:|
+| Initial load (1,021,000 msgs) | 126,518 msg/s | **142,598 msg/s** | +13% |
+| Incremental (265,000 msgs) | 62,796 msg/s | **66,250 msg/s** | +6% |
+| Replay | 2.88 s | **2.20 s** | −24% |
+| SCD2 change (25,000 of 500,000) | 3.28 s | **2.89 s** | −12% |
 
-Throughput rises with volume because fixed costs (Spark job scheduling, Delta commit, `MERGE` planning) are amortised over more rows. At 1M the per-row cost dominates, which is the more representative figure.
+At 1M the run is short enough that fixed costs (JVM, Delta commit, `MERGE` planning) still dominate, so extra cores help modestly. At 5M those costs are amortised, and throughput reaches **~389K msg/s**. The work is CPU- and shuffle-bound and scales with parallelism, which is the behaviour that carries over to a multi-node Databricks cluster.
 
-Baseline raw output: [`docs/benchmarks/local_benchmark_results.json`](docs/benchmarks/local_benchmark_results.json). On-cluster throughput and end-to-end latency per micro-batch come from `StreamingQueryProgress` in [`25_streaming_benchmark.py`](notebooks/25_streaming_benchmark.py), driven by [`tools/load_test_producer.py`](tools/load_test_producer.py).
+Raw output: [`1M, 10 cores`](docs/benchmarks/local_benchmark_1m_results.json) · [`1M, 2 threads`](docs/benchmarks/local_benchmark_1m_2threads_results.json) · [`200K, 2 threads`](docs/benchmarks/local_benchmark_200k_2threads_results.json). On-cluster throughput and end-to-end latency per micro-batch come from `StreamingQueryProgress` in [`25_streaming_benchmark.py`](notebooks/25_streaming_benchmark.py), driven by [`tools/load_test_producer.py`](tools/load_test_producer.py).
 
 ---
 
@@ -450,7 +451,7 @@ This starts PostgreSQL with logical replication, Kafka, Debezium Connect, Kafka 
 ```bash
 pip install -r requirements-dev.txt
 pytest tests/unit -q
-python tools/local_benchmark.py --orders 200000 --customers 100000
+python tools/local_benchmark.py --orders 1000000 --customers 500000
 ```
 
 **3. Deploy to Azure Databricks**

@@ -1,6 +1,11 @@
 {
   "spark": "3.5.3",
   "cores": 10,
+  "master": "local[*]",
+  "spark_threads": 10,
+  "shuffle_partitions": 20,
+  "deletion_vectors": "on",
+  "driver_memory": "9g",
   "batch1_messages": 1021000,
   "batch1": {
     "parsed": 1020000,
@@ -9,11 +14,12 @@
     "rule_counts": {
       "valid_status": 10000
     },
-    "seconds": 8.07,
-    "msgs_per_s": 126518,
+    "seconds": 7.16,
+    "msgs_per_s": 142598,
     "numTargetRowsInserted": 995000,
     "numTargetRowsUpdated": 0,
-    "numTargetRowsDeleted": 0
+    "numTargetRowsDeleted": 0,
+    "merge_commits": 1
   },
   "batch2_messages": 265000,
   "batch2": {
@@ -21,17 +27,20 @@
     "quarantined": 0,
     "malformed_dropped": 0,
     "rule_counts": {},
-    "seconds": 4.22,
-    "msgs_per_s": 62796,
+    "seconds": 4.0,
+    "msgs_per_s": 66250,
     "numTargetRowsInserted": 0,
     "numTargetRowsUpdated": 205000,
-    "numTargetRowsDeleted": 0
+    "numTargetRowsDeleted": 0,
+    "merge_commits": 1
   },
   "replay": {
-    "seconds": 2.88,
+    "seconds": 2.2,
     "numTargetRowsInserted": 0,
     "numTargetRowsUpdated": 0,
-    "numTargetRowsDeleted": 0
+    "numTargetRowsDeleted": 0,
+    "merge_commits": 0,
+    "rows_changed": 0
   },
   "orders_rows": 995000,
   "orders_mismatches": 0,
@@ -39,13 +48,14 @@
   "stale_events_ignored": 45000,
   "scd2": {
     "customers": 500000,
-    "initial_s": 3.02,
+    "initial_s": 2.89,
     "changed": 25000,
-    "change_s": 3.28,
+    "change_s": 2.89,
     "versions_closed": 25000,
     "versions_inserted": 25000,
-    "replay_s": 1.52,
+    "replay_s": 1.55,
     "replay_rows_added": 0,
+    "replay_rows_changed": 0,
     "keys_with_multiple_current": 0,
     "total_rows": 525000
   }

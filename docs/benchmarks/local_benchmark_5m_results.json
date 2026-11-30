@@ -1,0 +1,62 @@
+{
+  "spark": "3.5.3",
+  "cores": 10,
+  "master": "local[*]",
+  "spark_threads": 10,
+  "shuffle_partitions": 20,
+  "deletion_vectors": "on",
+  "driver_memory": "9g",
+  "batch1_messages": 5105000,
+  "batch1": {
+    "parsed": 5100000,
+    "quarantined": 50000,
+    "malformed_dropped": 5000,
+    "rule_counts": {
+      "valid_status": 50000
+    },
+    "seconds": 13.13,
+    "msgs_per_s": 388804,
+    "numTargetRowsInserted": 4975000,
+    "numTargetRowsUpdated": 0,
+    "numTargetRowsDeleted": 0,
+    "merge_commits": 1
+  },
+  "batch2_messages": 1325000,
+  "batch2": {
+    "parsed": 1325000,
+    "quarantined": 0,
+    "malformed_dropped": 0,
+    "rule_counts": {},
+    "seconds": 8.61,
+    "msgs_per_s": 153891,
+    "numTargetRowsInserted": 0,
+    "numTargetRowsUpdated": 1025000,
+    "numTargetRowsDeleted": 0,
+    "merge_commits": 1
+  },
+  "replay": {
+    "seconds": 5.83,
+    "numTargetRowsInserted": 0,
+    "numTargetRowsUpdated": 0,
+    "numTargetRowsDeleted": 0,
+    "merge_commits": 0,
+    "rows_changed": 0
+  },
+  "orders_rows": 4975000,
+  "orders_mismatches": 0,
+  "orders_duplicate_keys": 0,
+  "stale_events_ignored": 225000,
+  "scd2": {
+    "customers": 1000000,
+    "initial_s": 3.81,
+    "changed": 50000,
+    "change_s": 3.89,
+    "versions_closed": 50000,
+    "versions_inserted": 50000,
+    "replay_s": 1.87,
+    "replay_rows_added": 0,
+    "replay_rows_changed": 0,
+    "keys_with_multiple_current": 0,
+    "total_rows": 1050000
+  }
+}

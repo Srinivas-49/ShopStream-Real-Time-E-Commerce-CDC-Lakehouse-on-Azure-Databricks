@@ -1,0 +1,52 @@
+{
+  "spark": "3.5.3",
+  "cores": 10,
+  "batch1_messages": 1021000,
+  "batch1": {
+    "parsed": 1020000,
+    "quarantined": 10000,
+    "malformed_dropped": 1000,
+    "rule_counts": {
+      "valid_status": 10000
+    },
+    "seconds": 8.07,
+    "msgs_per_s": 126518,
+    "numTargetRowsInserted": 995000,
+    "numTargetRowsUpdated": 0,
+    "numTargetRowsDeleted": 0
+  },
+  "batch2_messages": 265000,
+  "batch2": {
+    "parsed": 265000,
+    "quarantined": 0,
+    "malformed_dropped": 0,
+    "rule_counts": {},
+    "seconds": 4.22,
+    "msgs_per_s": 62796,
+    "numTargetRowsInserted": 0,
+    "numTargetRowsUpdated": 205000,
+    "numTargetRowsDeleted": 0
+  },
+  "replay": {
+    "seconds": 2.88,
+    "numTargetRowsInserted": 0,
+    "numTargetRowsUpdated": 0,
+    "numTargetRowsDeleted": 0
+  },
+  "orders_rows": 995000,
+  "orders_mismatches": 0,
+  "orders_duplicate_keys": 0,
+  "stale_events_ignored": 45000,
+  "scd2": {
+    "customers": 500000,
+    "initial_s": 3.02,
+    "changed": 25000,
+    "change_s": 3.28,
+    "versions_closed": 25000,
+    "versions_inserted": 25000,
+    "replay_s": 1.52,
+    "replay_rows_added": 0,
+    "keys_with_multiple_current": 0,
+    "total_rows": 525000
+  }
+}
