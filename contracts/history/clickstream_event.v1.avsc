@@ -1,0 +1,17 @@
+{
+  "type": "record",
+  "name": "ClickEvent",
+  "namespace": "com.shopstream.events",
+  "doc": "Version 1 of the clickstream data contract (kept forever: compatibility tests read old data with the new schema).",
+  "fields": [
+    {"name": "event_id",    "type": "string", "doc": "UUID, unique per event"},
+    {"name": "session_id",  "type": "string"},
+    {"name": "customer_id", "type": ["null", "int"], "default": null, "doc": "null = anonymous visitor"},
+    {"name": "event_type",  "type": {"type": "enum", "name": "EventType",
+                                     "symbols": ["page_view", "add_to_cart", "checkout", "purchase"]}},
+    {"name": "product_id",  "type": ["null", "int"], "default": null},
+    {"name": "price",       "type": ["null", "double"], "default": null},
+    {"name": "device",      "type": "string"},
+    {"name": "event_ts",    "type": {"type": "long", "logicalType": "timestamp-millis"}, "doc": "event time, UTC"}
+  ]
+}

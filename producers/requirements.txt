@@ -1,0 +1,7 @@
+confluent-kafka==2.6.1
+psycopg[binary]==3.2.3
+requests==2.32.3
+azure-eventhub==5.12.2
+fastavro==1.10.0
+azure-schemaregistry==1.2.0
+azure-identity==1.19.0

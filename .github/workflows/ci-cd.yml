@@ -1,0 +1,74 @@
+name: shopstream-ci-cd
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - name: Install dev deps
+        run: pip install -r requirements-dev.txt
+      - name: Lint
+        run: ruff check src tests/unit producers api --select E,F --ignore E501
+      - name: Unit tests
+        run: pytest tests/unit -q
+      - uses: databricks/setup-cli@main
+        if: ${{ vars.DATABRICKS_HOST_DEV != '' }}
+      - name: Validate bundle
+        if: ${{ vars.DATABRICKS_HOST_DEV != '' }}
+        env:
+          DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST_DEV }}
+          ARM_CLIENT_ID: ${{ vars.SP_CLIENT_ID }}
+          ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          DATABRICKS_AUTH_TYPE: github-oidc
+        run: databricks bundle validate -t dev
+
+  deploy-dev:
+    if: github.ref == 'refs/heads/main' && vars.DATABRICKS_HOST_DEV != ''
+    needs: ci
+    runs-on: ubuntu-latest
+    environment: dev
+    env:
+      DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST_DEV }}
+      ARM_CLIENT_ID: ${{ vars.SP_CLIENT_ID }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      DATABRICKS_AUTH_TYPE: github-oidc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: databricks/setup-cli@main
+      - name: Deploy to dev
+        run: databricks bundle deploy -t dev
+      - name: Integration tests on real Delta tables
+        run: databricks bundle run -t dev shopstream_integration_tests
+
+  deploy-prod:
+    if: startsWith(github.ref, 'refs/tags/v') && vars.DATABRICKS_HOST_PROD != ''
+    needs: ci
+    runs-on: ubuntu-latest
+    environment: prod
+    env:
+      DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST_PROD }}
+      ARM_CLIENT_ID: ${{ vars.SP_CLIENT_ID_PROD }}
+      ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+      DATABRICKS_AUTH_TYPE: github-oidc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: databricks/setup-cli@main
+      - name: Bookmark table versions before deploy (rollback point)
+        run: databricks bundle run -t prod shopstream_batch --only bookmark_versions || true
+      - name: Deploy to prod
+        run: databricks bundle deploy -t prod

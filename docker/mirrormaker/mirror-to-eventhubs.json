@@ -1,0 +1,34 @@
+{
+  "name": "mirror-local-to-eventhubs",
+  "config": {
+    "connector.class": "org.apache.kafka.connect.mirror.MirrorSourceConnector",
+    "tasks.max": "2",
+
+    "source.cluster.alias": "local",
+    "target.cluster.alias": "eventhubs",
+    "source.cluster.bootstrap.servers": "kafka:9092",
+    "target.cluster.bootstrap.servers": "${env:EH_NAMESPACE}.servicebus.windows.net:9093",
+    "target.cluster.security.protocol": "SASL_SSL",
+    "target.cluster.sasl.mechanism": "PLAIN",
+    "target.cluster.sasl.jaas.config": "org.apache.kafka.common.security.plain.PlainLoginModule required username=\"$ConnectionString\" password=\"${env:EH_CONNECTION_STRING}\";",
+
+    "producer.override.bootstrap.servers": "${env:EH_NAMESPACE}.servicebus.windows.net:9093",
+    "producer.override.security.protocol": "SASL_SSL",
+    "producer.override.sasl.mechanism": "PLAIN",
+    "producer.override.sasl.jaas.config": "org.apache.kafka.common.security.plain.PlainLoginModule required username=\"$ConnectionString\" password=\"${env:EH_CONNECTION_STRING}\";",
+    "producer.override.acks": "all",
+
+    "topics": "clickstream, clickstream_avro, cdc[.]public[.](customers|products|orders|order_items)",
+    "replication.policy.class": "org.apache.kafka.connect.mirror.IdentityReplicationPolicy",
+    "replication.factor": "3",
+    "sync.topic.configs.enabled": "false",
+    "sync.topic.acls.enabled": "false",
+    "refresh.topics.interval.seconds": "60",
+    "emit.offset-syncs.enabled": "false",
+    "offset-syncs.topic.replication.factor": "1",
+
+    "key.converter": "org.apache.kafka.connect.converters.ByteArrayConverter",
+    "value.converter": "org.apache.kafka.connect.converters.ByteArrayConverter",
+    "header.converter": "org.apache.kafka.connect.converters.ByteArrayConverter"
+  }
+}

@@ -1,0 +1,4 @@
+sku,name,category,list_price,supplier_id
+SKU-00001,Product 1,Books,19.99,3
+SKU-00002,Product 2,Home,49.50,7
+SKU-00003,Product 3,Toys,9.99,12

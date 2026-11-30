@@ -1,0 +1,15 @@
+{
+  "name": "tr_storage_event",
+  "properties": {
+    "description": "EVENT-DRIVEN: when a partner drops a file in landing/partner_drop/, start the pipeline immediately (Event Grid).",
+    "type": "BlobEventsTrigger",
+    "typeProperties": {
+      "blobPathBeginsWith": "/lakehouse/blobs/landing/partner_drop/",
+      "blobPathEndsWith": ".csv",
+      "ignoreEmptyBlobs": true,
+      "scope": "/subscriptions/<sub-id>/resourceGroups/rg-shopstream-dev/providers/Microsoft.Storage/storageAccounts/adlsshopstreamdev",
+      "events": [ "Microsoft.Storage.BlobCreated" ]
+    },
+    "pipelines": [ { "pipelineReference": { "referenceName": "pl_master_shopstream", "type": "PipelineReference" } } ]
+  }
+}

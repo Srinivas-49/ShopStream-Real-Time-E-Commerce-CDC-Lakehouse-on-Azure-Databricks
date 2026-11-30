@@ -1,0 +1,267 @@
+resources:
+  jobs:
+
+    shopstream_streaming:
+      name: shopstream-streaming-${var.env}
+      continuous:
+        pause_status: UNPAUSED
+      job_clusters:
+        - job_cluster_key: stream_cluster
+          new_cluster:
+            spark_version: 15.4.x-scala2.12
+            node_type_id: ${var.node_type}
+            autoscale: { min_workers: 1, max_workers: 4 }
+            runtime_engine: PHOTON
+            data_security_mode: SINGLE_USER
+            azure_attributes:
+              availability: ON_DEMAND_AZURE
+            spark_conf:
+              spark.sql.streaming.stateStore.providerClass: com.databricks.sql.streaming.state.RocksDBStateStoreProvider
+            custom_tags: { project: shopstream, layer: streaming }
+      tasks:
+        - task_key: bronze_kafka
+          job_cluster_key: stream_cluster
+          notebook_task:
+            notebook_path: ../notebooks/03_bronze_kafka_stream.py
+            base_parameters: { env: "${var.env}", mode: continuous }
+        - task_key: bronze_eventhubs
+          job_cluster_key: stream_cluster
+          libraries:
+            - maven: { coordinates: "com.microsoft.azure:azure-eventhubs-spark_2.12:2.3.22" }
+          notebook_task:
+            notebook_path: ../notebooks/03b_bronze_eventhubs_stream.py
+            base_parameters: { env: "${var.env}", mode: continuous }
+        - task_key: silver_events
+          job_cluster_key: stream_cluster
+          notebook_task:
+            notebook_path: ../notebooks/05_silver_events.py
+            base_parameters: { env: "${var.env}", mode: continuous }
+        - task_key: gold_windows
+          job_cluster_key: stream_cluster
+          notebook_task:
+            notebook_path: ../notebooks/08_gold_streaming_aggregates.py
+            base_parameters: { env: "${var.env}", mode: continuous }
+      email_notifications:
+        on_failure: ["${var.alert_email}"]
+      health:
+        rules:
+          - metric: STREAMING_BACKLOG_SECONDS
+            op: GREATER_THAN
+            value: 600
+
+    shopstream_batch:
+      name: shopstream-batch-${var.env}
+      schedule:
+        quartz_cron_expression: "0 15 * * * ?"
+        timezone_id: UTC
+        pause_status: UNPAUSED
+      max_concurrent_runs: 1
+      timeout_seconds: 7200
+      parameters:
+        - { name: env, default: "${var.env}" }
+      job_clusters:
+        - job_cluster_key: batch_cluster
+          new_cluster:
+            spark_version: 15.4.x-scala2.12
+            node_type_id: ${var.node_type}
+            autoscale: { min_workers: 1, max_workers: 8 }
+            runtime_engine: PHOTON
+            data_security_mode: USER_ISOLATION
+            azure_attributes:
+              first_on_demand: 1
+              availability: SPOT_WITH_FALLBACK_AZURE
+              spot_bid_max_price: -1
+            custom_tags: { project: shopstream, layer: batch }
+      tasks:
+        - task_key: bookmark_versions
+          job_cluster_key: batch_cluster
+          notebook_task:
+            notebook_path: ../notebooks/16_rollback_restore.py
+            base_parameters: { action: bookmark, bookmark_name: "hourly_{{job.start_time.iso_date}}" }
+
+        - task_key: api_batch_to_landing
+          depends_on: [{ task_key: bookmark_versions }]
+          job_cluster_key: batch_cluster
+          max_retries: 3
+          min_retry_interval_millis: 120000
+          retry_on_timeout: true
+          timeout_seconds: 1800
+          notebook_task: { notebook_path: ../notebooks/01_ingest_api_batch_to_landing.py }
+
+        - task_key: bronze_autoloader
+          depends_on: [{ task_key: api_batch_to_landing }]
+          job_cluster_key: batch_cluster
+          max_retries: 2
+          min_retry_interval_millis: 30000
+          notebook_task: { notebook_path: ../notebooks/02_bronze_autoloader.py }
+
+        - task_key: bronze_azure_sql
+          depends_on: [{ task_key: bookmark_versions }]
+          job_cluster_key: batch_cluster
+          max_retries: 3
+          min_retry_interval_millis: 60000
+          notebook_task: { notebook_path: ../notebooks/04_bronze_azure_sql_incremental.py }
+
+        - task_key: silver_cdc
+          depends_on: [{ task_key: bookmark_versions }]
+          job_cluster_key: batch_cluster
+          max_retries: 2
+          notebook_task:
+            notebook_path: ../notebooks/06_silver_cdc_apply.py
+            base_parameters: { mode: available_now }
+
+        - task_key: silver_files
+          depends_on: [{ task_key: bronze_autoloader }]
+          job_cluster_key: batch_cluster
+          max_retries: 2
+          notebook_task: { notebook_path: ../notebooks/07_silver_files.py }
+
+        - task_key: silver_azure_sql
+          depends_on: [{ task_key: bronze_azure_sql }]
+          job_cluster_key: batch_cluster
+          max_retries: 2
+          notebook_task: { notebook_path: ../notebooks/07b_silver_azure_sql.py }
+
+        - task_key: gold_star_schema
+          depends_on: [{ task_key: silver_cdc }, { task_key: silver_files }, { task_key: silver_azure_sql }]
+          job_cluster_key: batch_cluster
+          max_retries: 1
+          notebook_task: { notebook_path: ../notebooks/09_gold_star_schema.py }
+
+        - task_key: gold_cdf_order_history
+          depends_on: [{ task_key: silver_cdc }]
+          job_cluster_key: batch_cluster
+          max_retries: 2
+          notebook_task:
+            notebook_path: ../notebooks/09b_gold_cdf_order_history.py
+            base_parameters: { mode: available_now }
+
+        - task_key: late_arriving_relink
+          depends_on: [{ task_key: gold_star_schema }]
+          job_cluster_key: batch_cluster
+          max_retries: 2
+          notebook_task: { notebook_path: ../notebooks/09c_gold_late_arriving_relink.py }
+
+        - task_key: avro_data_contract
+          depends_on: [{ task_key: bookmark_versions }]
+          job_cluster_key: batch_cluster
+          max_retries: 2
+          notebook_task:
+            notebook_path: ../notebooks/03c_avro_data_contract.py
+            base_parameters: { mode: available_now }
+
+        - task_key: anomaly_detection
+          depends_on: [{ task_key: late_arriving_relink }]
+          job_cluster_key: batch_cluster
+          max_retries: 1
+          notebook_task: { notebook_path: ../notebooks/21_anomaly_detection.py }
+
+        - task_key: integrity_checks
+          depends_on: [{ task_key: gold_star_schema }, { task_key: gold_cdf_order_history }]
+          job_cluster_key: batch_cluster
+          notebook_task: { notebook_path: ../notebooks/26_pipeline_integrity_checks.py }
+
+        - task_key: dq_gate
+          depends_on: [{ task_key: gold_star_schema }, { task_key: gold_cdf_order_history },
+                       { task_key: anomaly_detection }, { task_key: integrity_checks }]
+          job_cluster_key: batch_cluster
+          notebook_task: { notebook_path: ../notebooks/17_dq_gate.py }
+
+        - task_key: serve_azure_sql
+          depends_on: [{ task_key: dq_gate }]
+          job_cluster_key: batch_cluster
+          max_retries: 3
+          min_retry_interval_millis: 60000
+          notebook_task: { notebook_path: ../notebooks/11_serve_to_azure_sql.py }
+
+        - task_key: notify_gate_failed
+          depends_on: [{ task_key: dq_gate }]
+          run_if: AT_LEAST_ONE_FAILED
+          job_cluster_key: batch_cluster
+          notebook_task:
+            notebook_path: ../notebooks/16_rollback_restore.py
+            base_parameters: { action: show }
+      email_notifications:
+        on_failure: ["${var.alert_email}"]
+        on_duration_warning_threshold_exceeded: ["${var.alert_email}"]
+      health:
+        rules:
+          - metric: RUN_DURATION_SECONDS
+            op: GREATER_THAN
+            value: 3600
+
+    shopstream_maintenance:
+      name: shopstream-maintenance-${var.env}
+      schedule: { quartz_cron_expression: "0 30 2 * * ?", timezone_id: UTC }
+      tasks:
+        - task_key: retention_and_backup
+          notebook_task:
+            notebook_path: ../notebooks/22_retention_backup.py
+            base_parameters: { env: "${var.env}", action: apply_retention_and_backup }
+          environment_key: default
+          max_retries: 2
+        - task_key: optimize_vacuum
+          depends_on: [{ task_key: retention_and_backup }]
+          notebook_task:
+            notebook_path: ../notebooks/12_maintenance.py
+            base_parameters: { env: "${var.env}" }
+          environment_key: default
+      environments:
+        - environment_key: default
+          spec: { client: "1" }
+
+    shopstream_freshness:
+      name: shopstream-freshness-${var.env}
+      schedule: { quartz_cron_expression: "0 0/15 * * * ?", timezone_id: UTC }
+      max_concurrent_runs: 1
+      tasks:
+        - task_key: freshness_checks
+          notebook_task:
+            notebook_path: ../notebooks/20_freshness_checks.py
+            base_parameters: { env: "${var.env}" }
+          environment_key: default
+      environments:
+        - environment_key: default
+          spec: { client: "1" }
+      email_notifications:
+        on_failure: ["${var.alert_email}"]
+
+    shopstream_gdpr_erasure:
+      name: shopstream-gdpr-erasure-${var.env}
+      schedule: { quartz_cron_expression: "0 0 4 * * ?", timezone_id: UTC }
+      max_concurrent_runs: 1
+      tasks:
+        - task_key: gdpr_erasure
+          notebook_task:
+            notebook_path: ../notebooks/23_gdpr_erasure.py
+            base_parameters: { env: "${var.env}" }
+          environment_key: default
+          max_retries: 2
+      environments:
+        - environment_key: default
+          spec: { client: "1" }
+      email_notifications:
+        on_failure: ["${var.alert_email}"]
+
+    shopstream_restore_drill:
+      name: shopstream-restore-drill-${var.env}
+      schedule: { quartz_cron_expression: "0 0 6 1 * ?", timezone_id: UTC }
+      tasks:
+        - task_key: restore_drill
+          notebook_task:
+            notebook_path: ../notebooks/22_retention_backup.py
+            base_parameters: { env: "${var.env}", action: restore_drill, table: silver.customers_scd2 }
+          environment_key: default
+      environments:
+        - environment_key: default
+          spec: { client: "1" }
+
+    shopstream_integration_tests:
+      name: shopstream-integration-tests-${var.env}
+      tasks:
+        - task_key: scd2_and_merge_tests
+          notebook_task: { notebook_path: ../tests/integration/test_scd2_on_databricks.py }
+          environment_key: default
+      environments:
+        - environment_key: default
+          spec: { client: "1" }

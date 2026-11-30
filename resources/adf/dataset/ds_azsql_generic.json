@@ -1,0 +1,13 @@
+{
+  "name": "ds_azsql_generic",
+  "properties": {
+    "description": "PARAMETERIZED dataset: one dataset serves every table (metadata-driven ADF).",
+    "linkedServiceName": { "referenceName": "ls_azure_sql", "type": "LinkedServiceReference" },
+    "parameters": { "schema": { "type": "string" }, "table": { "type": "string" } },
+    "type": "AzureSqlTable",
+    "typeProperties": {
+      "schema": { "value": "@dataset().schema", "type": "Expression" },
+      "table":  { "value": "@dataset().table",  "type": "Expression" }
+    }
+  }
+}

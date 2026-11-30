@@ -1,0 +1,16 @@
+{
+  "name": "ls_onprem_sqlserver",
+  "properties": {
+    "type": "SqlServer",
+    "description": "Example of an ON-PREM source reached through a Self-Hosted Integration Runtime; password pulled from Key Vault at runtime.",
+    "typeProperties": {
+      "connectionString": "Integrated Security=False;Data Source=erp-sql01;Initial Catalog=erp;User ID=adf_reader",
+      "password": {
+        "type": "AzureKeyVaultSecret",
+        "store": { "referenceName": "ls_keyvault", "type": "LinkedServiceReference" },
+        "secretName": "erp-sql-password"
+      }
+    },
+    "connectVia": { "referenceName": "shir-onprem", "type": "IntegrationRuntimeReference" }
+  }
+}

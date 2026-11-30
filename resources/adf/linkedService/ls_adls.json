@@ -1,0 +1,8 @@
+{
+  "name": "ls_adls",
+  "properties": {
+    "type": "AzureBlobFS",
+    "description": "ADLS Gen2 lakehouse account. ADF managed identity has Storage Blob Data Contributor on the 'lakehouse' container only.",
+    "typeProperties": { "url": "https://adlsshopstreamdev.dfs.core.windows.net/" }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "tr_hourly_schedule",
+  "properties": {
+    "description": "Normal operation: run the master pipeline every hour.",
+    "type": "ScheduleTrigger",
+    "typeProperties": {
+      "recurrence": { "frequency": "Hour", "interval": 1, "startTime": "2026-12-01T00:05:00Z", "timeZone": "UTC" }
+    },
+    "pipelines": [ { "pipelineReference": { "referenceName": "pl_master_shopstream", "type": "PipelineReference" } } ]
+  }
+}

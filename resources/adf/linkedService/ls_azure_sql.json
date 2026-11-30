@@ -1,0 +1,14 @@
+{
+  "name": "ls_azure_sql",
+  "properties": {
+    "type": "AzureSqlDatabase",
+    "description": "Azure SQL source + control DB. Auth = ADF system-assigned managed identity (no secrets).",
+    "typeProperties": {
+      "server": "sql-shopstream-dev.database.windows.net",
+      "database": "sql-shopstream-dev",
+      "encrypt": "mandatory",
+      "authenticationType": "SystemAssignedManagedIdentity"
+    },
+    "connectVia": { "referenceName": "AutoResolveIntegrationRuntime", "type": "IntegrationRuntimeReference" }
+  }
+}

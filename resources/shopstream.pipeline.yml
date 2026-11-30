@@ -1,0 +1,30 @@
+resources:
+  pipelines:
+    shopstream_dlt:
+      name: shopstream-dlt-${var.env}
+      catalog: ${var.catalog}
+      schema: silver
+      serverless: true
+      continuous: false
+      development: false
+      channel: CURRENT
+      photon: true
+      configuration:
+        shopstream.catalog: ${var.catalog}
+        shopstream.kafka_bootstrap: ${var.kafka_bootstrap}
+      libraries:
+        - notebook:
+            path: ../notebooks/15_dlt_pipeline.py
+      notifications:
+        - email_recipients: ["${var.alert_email}"]
+          alerts: [on-update-failure, on-update-fatal-failure, on-flow-failure]
+
+  jobs:
+    shopstream_dlt_schedule:
+      name: shopstream-dlt-schedule-${var.env}
+      schedule: { quartz_cron_expression: "0 0/30 * * * ?", timezone_id: UTC }
+      tasks:
+        - task_key: refresh_dlt
+          pipeline_task:
+            pipeline_id: ${resources.pipelines.shopstream_dlt.id}
+            full_refresh: false

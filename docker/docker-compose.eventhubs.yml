@@ -1,0 +1,16 @@
+services:
+  connect:
+    environment:
+      EH_NAMESPACE: ${EH_NAMESPACE}
+      EH_CONNECTION_STRING: ${EH_CONNECTION_STRING}
+      CONNECT_CONFIG_PROVIDERS: env
+      CONNECT_CONFIG_PROVIDERS_ENV_CLASS: org.apache.kafka.common.config.provider.EnvVarConfigProvider
+
+  weather-eventhubs:
+    build: ../producers
+    command: ["python", "-u", "weather_eventhubs_producer.py"]
+    environment:
+      EH_CONNECTION_STRING: ${EH_CONNECTION_STRING}
+      EH_WEATHER_HUB: weather
+      POLL_SECONDS: "60"
+    restart: unless-stopped

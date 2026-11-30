@@ -1,0 +1,75 @@
+{
+  "freshness": [
+    {
+      "table": "silver.clickstream",
+      "column": "_processed_at",
+      "max_minutes": 15,
+      "severity": "critical"
+    },
+    {
+      "table": "silver.orders",
+      "column": "_updated_at",
+      "max_minutes": 30,
+      "severity": "critical"
+    },
+    {
+      "table": "gold.fact_order_items",
+      "column": "_updated_at",
+      "max_minutes": 120,
+      "severity": "critical"
+    },
+    {
+      "table": "silver.weather",
+      "column": "ingested_at",
+      "max_minutes": 30,
+      "severity": "warning"
+    },
+    {
+      "table": "gold.clicks_5min",
+      "column": "window_end",
+      "max_minutes": 30,
+      "severity": "warning"
+    },
+    {
+      "table": "silver.inventory_movements",
+      "column": "_updated_at",
+      "max_minutes": 180,
+      "severity": "warning"
+    },
+    {
+      "table": "silver.fx_rates",
+      "column": "_processed_at",
+      "max_minutes": 1500,
+      "severity": "warning"
+    }
+  ],
+  "anomaly_settings": {
+    "history_days": 28,
+    "min_history_days": 7,
+    "z_warning": 3.0,
+    "z_critical": 4.0,
+    "evaluate": "yesterday"
+  },
+  "anomaly_metrics": [
+    {
+      "name": "clickstream_events",
+      "sql": "SELECT event_date AS day, count(*) AS value FROM {catalog}.silver.clickstream GROUP BY 1"
+    },
+    {
+      "name": "orders_placed",
+      "sql": "SELECT to_date(order_ts) AS day, count(*) AS value FROM {catalog}.silver.orders GROUP BY 1"
+    },
+    {
+      "name": "revenue_usd",
+      "sql": "SELECT to_date(order_ts) AS day, sum(line_amount_usd) AS value FROM {catalog}.gold.fact_order_items WHERE status <> 'CANCELLED' GROUP BY 1"
+    },
+    {
+      "name": "quarantined_rows",
+      "sql": "SELECT to_date(quarantined_at) AS day, count(*) AS value FROM {catalog}.ops.quarantine GROUP BY 1"
+    },
+    {
+      "name": "pct_clicks_without_customer",
+      "sql": "SELECT event_date AS day, 100 * avg(CASE WHEN customer_id IS NULL THEN 1 ELSE 0 END) AS value FROM {catalog}.silver.clickstream GROUP BY 1"
+    }
+  ]
+}

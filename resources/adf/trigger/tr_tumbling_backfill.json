@@ -1,0 +1,23 @@
+{
+  "name": "tr_tumbling_backfill",
+  "properties": {
+    "description": "BACKFILL: a tumbling window trigger with a startTime in the past creates one run per day window, in order, with retries. Each run gets its own windowStart/windowEnd.",
+    "type": "TumblingWindowTrigger",
+    "typeProperties": {
+      "frequency": "Hour",
+      "interval": 24,
+      "startTime": "2026-10-01T00:00:00Z",
+      "endTime":   "2026-11-01T00:00:00Z",
+      "maxConcurrency": 3,
+      "retryPolicy": { "count": 3, "intervalInSeconds": 300 },
+      "dependsOn": []
+    },
+    "pipeline": {
+      "pipelineReference": { "referenceName": "pl_master_shopstream", "type": "PipelineReference" },
+      "parameters": {
+        "windowStart": "@trigger().outputs.windowStartTime",
+        "windowEnd":   "@trigger().outputs.windowEndTime"
+      }
+    }
+  }
+}

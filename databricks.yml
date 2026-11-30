@@ -1,0 +1,46 @@
+bundle:
+  name: shopstream
+
+include:
+  - resources/*.yml
+
+variables:
+  env:
+    description: environment name used by notebooks (widgets) and catalog name
+    default: dev
+  catalog:
+    default: shopstream_dev
+  kafka_bootstrap:
+    description: Kafka brokers reachable from Databricks
+    default: "{{secrets/shopstream-kv/kafka-bootstrap}}"
+  alert_email:
+    default: data-eng-alerts@example.com
+  node_type:
+    default: Standard_D4ds_v5
+
+targets:
+  dev:
+    mode: development
+    default: true
+    workspace:
+      host: https://adb-<dev-workspace-id>.<n>.azuredatabricks.net
+    variables:
+      env: dev
+      catalog: shopstream_dev
+
+  prod:
+    mode: production
+    workspace:
+      host: https://adb-2222222222222222.2.azuredatabricks.net
+      root_path: /Workspace/Shared/.bundle/${bundle.name}/${bundle.target}
+    run_as:
+      service_principal_name: "00000000-0000-0000-0000-000000000000"
+    variables:
+      env: prod
+      catalog: shopstream_prod
+      node_type: Standard_D8ds_v5
+    permissions:
+      - group_name: data-engineers
+        level: CAN_VIEW
+      - service_principal_name: "00000000-0000-0000-0000-000000000000"
+        level: CAN_MANAGE

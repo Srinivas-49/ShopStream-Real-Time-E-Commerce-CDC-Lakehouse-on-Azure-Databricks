@@ -1,0 +1,85 @@
+{
+  "sources": [
+    {
+      "table": "dbo.campaigns",
+      "primary_key": "campaign_id",
+      "watermark_type": "timestamp",
+      "watermark_column": "modified_at",
+      "lookback_minutes": 10,
+      "dq_rules": [
+        [
+          "campaign_id_not_null",
+          "campaign_id IS NOT NULL"
+        ],
+        [
+          "discount_0_to_90",
+          "discount_pct BETWEEN 0 AND 90"
+        ],
+        [
+          "dates_in_order",
+          "end_date >= start_date"
+        ],
+        [
+          "known_channel",
+          "lower(channel) IN ('email','social','search')"
+        ]
+      ]
+    },
+    {
+      "table": "dbo.stores",
+      "primary_key": "store_id",
+      "watermark_type": "rowversion",
+      "watermark_column": "rv",
+      "dq_rules": [
+        [
+          "store_id_not_null",
+          "store_id IS NOT NULL"
+        ],
+        [
+          "country_2_letters",
+          "length(country) = 2"
+        ]
+      ]
+    },
+    {
+      "table": "dbo.inventory_movements",
+      "primary_key": "movement_id",
+      "watermark_type": "identity",
+      "watermark_column": "movement_id",
+      "parallel_reads": 8,
+      "dq_rules": [
+        [
+          "movement_id_not_null",
+          "movement_id IS NOT NULL"
+        ],
+        [
+          "qty_not_zero",
+          "qty_change <> 0"
+        ],
+        [
+          "known_reason",
+          "reason IN ('RECEIPT','SALE','DAMAGE','RETURN')"
+        ]
+      ]
+    },
+    {
+      "table": "dbo.suppliers",
+      "primary_key": "supplier_id",
+      "watermark_type": "change_tracking",
+      "dq_rules": [
+        [
+          "supplier_id_not_null",
+          "supplier_id IS NOT NULL"
+        ],
+        [
+          "rating_0_to_5",
+          "_is_deleted OR rating IS NULL OR rating BETWEEN 0 AND 5"
+        ],
+        [
+          "email_format",
+          "_is_deleted OR contact_email IS NULL OR contact_email LIKE '%@%.%'"
+        ]
+      ]
+    }
+  ]
+}

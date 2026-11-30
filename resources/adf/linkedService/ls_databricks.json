@@ -1,0 +1,13 @@
+{
+  "name": "ls_databricks",
+  "properties": {
+    "type": "AzureDatabricks",
+    "description": "ADF -> Databricks using ADF managed identity (add it to the workspace with 'Can Manage Run' on the jobs).",
+    "typeProperties": {
+      "domain": "https://adb-<workspace-id>.<n>.azuredatabricks.net",
+      "authentication": "MSI",
+      "workspaceResourceId": "/subscriptions/<sub-id>/resourceGroups/rg-shopstream-dev/providers/Microsoft.Databricks/workspaces/dbw-shopstream-dev",
+      "existingClusterId": ""
+    }
+  }
+}

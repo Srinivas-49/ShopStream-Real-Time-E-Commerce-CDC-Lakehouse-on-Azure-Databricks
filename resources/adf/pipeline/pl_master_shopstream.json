@@ -1,0 +1,115 @@
+{
+  "name": "pl_master_shopstream",
+  "properties": {
+    "description": "Orchestrator: metadata-driven copies (ForEach) -> trigger Databricks batch job -> poll until done -> alert on failure.",
+    "parameters": {
+      "tables": { "type": "array", "defaultValue": [
+        { "schema": "dbo", "table": "campaigns", "watermarkColumn": "modified_at" }
+      ] },
+      "databricksJobId": { "type": "string", "defaultValue": "<shopstream_batch job id>" },
+      "windowStart": { "type": "string", "defaultValue": "" },
+      "windowEnd":   { "type": "string", "defaultValue": "" }
+    },
+    "variables": { "runId": { "type": "String" }, "lifeCycleState": { "type": "String" }, "resultState": { "type": "String" } },
+    "activities": [
+      {
+        "name": "ForEachSourceTable",
+        "type": "ForEach",
+        "typeProperties": {
+          "items": { "value": "@pipeline().parameters.tables", "type": "Expression" },
+          "isSequential": false,
+          "batchCount": 4,
+          "activities": [
+            {
+              "name": "RunIncrementalCopy",
+              "type": "ExecutePipeline",
+              "typeProperties": {
+                "pipeline": { "referenceName": "pl_incremental_copy_sql", "type": "PipelineReference" },
+                "waitOnCompletion": true,
+                "parameters": {
+                  "schema": "@item().schema", "table": "@item().table", "watermarkColumn": "@item().watermarkColumn"
+                }
+              }
+            }
+          ]
+        }
+      },
+      {
+        "name": "StartDatabricksJob",
+        "type": "WebActivity",
+        "description": "Jobs API run-now with ADF managed identity. (ADF also offers a native 'Databricks Job' activity that does start+wait in one step.)",
+        "dependsOn": [ { "activity": "ForEachSourceTable", "dependencyConditions": ["Succeeded"] } ],
+        "policy": { "retry": 2, "retryIntervalInSeconds": 60 },
+        "typeProperties": {
+          "method": "POST",
+          "url": "https://adb-<workspace-id>.<n>.azuredatabricks.net/api/2.1/jobs/run-now",
+          "body": { "value": "@json(concat('{\"job_id\":', pipeline().parameters.databricksJobId, ',\"job_parameters\":{\"env\":\"prod\",\"window_start\":\"', pipeline().parameters.windowStart, '\",\"window_end\":\"', pipeline().parameters.windowEnd, '\"}}'))", "type": "Expression" },
+          "authentication": { "type": "MSI", "resource": "2ff814a6-3304-4ab8-85cb-cd0e6f879c1d" }
+        }
+      },
+      {
+        "name": "SetRunId",
+        "type": "SetVariable",
+        "dependsOn": [ { "activity": "StartDatabricksJob", "dependencyConditions": ["Succeeded"] } ],
+        "typeProperties": { "variableName": "runId", "value": { "value": "@string(activity('StartDatabricksJob').output.run_id)", "type": "Expression" } }
+      },
+      {
+        "name": "WaitUntilJobFinishes",
+        "type": "Until",
+        "dependsOn": [ { "activity": "SetRunId", "dependencyConditions": ["Succeeded"] } ],
+        "typeProperties": {
+          "expression": { "value": "@or(equals(variables('lifeCycleState'), 'TERMINATED'), equals(variables('lifeCycleState'), 'INTERNAL_ERROR'))", "type": "Expression" },
+          "timeout": "0.04:00:00",
+          "activities": [
+            { "name": "Wait60s", "type": "Wait", "typeProperties": { "waitTimeInSeconds": 60 } },
+            {
+              "name": "GetRunState", "type": "WebActivity",
+              "dependsOn": [ { "activity": "Wait60s", "dependencyConditions": ["Succeeded"] } ],
+              "typeProperties": {
+                "method": "GET",
+                "url": { "value": "@concat('https://adb-<workspace-id>.<n>.azuredatabricks.net/api/2.1/jobs/runs/get?run_id=', variables('runId'))", "type": "Expression" },
+                "authentication": { "type": "MSI", "resource": "2ff814a6-3304-4ab8-85cb-cd0e6f879c1d" }
+              }
+            },
+            {
+              "name": "SetLifeCycle", "type": "SetVariable",
+              "dependsOn": [ { "activity": "GetRunState", "dependencyConditions": ["Succeeded"] } ],
+              "typeProperties": { "variableName": "lifeCycleState", "value": { "value": "@activity('GetRunState').output.state.life_cycle_state", "type": "Expression" } }
+            },
+            {
+              "name": "SetResult", "type": "SetVariable",
+              "dependsOn": [ { "activity": "SetLifeCycle", "dependencyConditions": ["Succeeded"] } ],
+              "typeProperties": { "variableName": "resultState", "value": { "value": "@coalesce(activity('GetRunState').output.state?.result_state, 'RUNNING')", "type": "Expression" } }
+            }
+          ]
+        }
+      },
+      {
+        "name": "FailIfJobFailed",
+        "type": "IfCondition",
+        "dependsOn": [ { "activity": "WaitUntilJobFinishes", "dependencyConditions": ["Succeeded"] } ],
+        "typeProperties": {
+          "expression": { "value": "@not(equals(variables('resultState'), 'SUCCESS'))", "type": "Expression" },
+          "ifTrueActivities": [
+            { "name": "FailPipeline", "type": "Fail",
+              "typeProperties": { "message": { "value": "@concat('Databricks run ', variables('runId'), ' ended with ', variables('resultState'))", "type": "Expression" }, "errorCode": "DBX_JOB_FAILED" } }
+          ]
+        }
+      },
+      {
+        "name": "AlertOnFailure",
+        "type": "WebActivity",
+        "description": "Runs only when something upstream failed: posts to a Logic App that sends Teams/email.",
+        "dependsOn": [
+          { "activity": "ForEachSourceTable", "dependencyConditions": ["Failed"] },
+          { "activity": "FailIfJobFailed", "dependencyConditions": ["Failed"] }
+        ],
+        "typeProperties": {
+          "method": "POST",
+          "url": "https://prod-00.centralus.logic.azure.com/workflows/<logic-app-id>/triggers/manual/paths/invoke",
+          "body": { "value": "@json(concat('{\"pipeline\":\"', pipeline().Pipeline, '\",\"runId\":\"', pipeline().RunId, '\",\"factory\":\"', pipeline().DataFactory, '\"}'))", "type": "Expression" }
+        }
+      }
+    ]
+  }
+}
