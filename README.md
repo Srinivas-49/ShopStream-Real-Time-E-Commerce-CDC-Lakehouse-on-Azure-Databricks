@@ -312,6 +312,46 @@ Raw output: [`1M, 10 cores`](docs/benchmarks/local_benchmark_1m_results.json) ·
 
 ---
 
+## Azure Databricks deployment (1 Dec 2026)
+
+The full platform was deployed with Databricks Asset Bundles to a **dev workspace on Azure Databricks** (Unity Catalog, Central US) and run end to end against live sources: Postgres + Debezium + MirrorMaker 2 to **Azure Event Hubs**, Azure SQL, the REST API and **Azure Data Factory** drops. The data is simulated by the producers in `producers/`; the subscription is a free trial capped at **4 vCPUs**, so every job runs on single-node or serverless compute.
+
+**Orchestration.** One Lakeflow master job (`shopstream_orchestrator`) chains the deployed jobs: streaming ingest, then the DLT pipeline, then the 16-task batch job (DQ gate and Azure SQL serving), then the freshness SLAs. ADF only ingests; a file-arrival trigger on `landing/adf_campaigns/` is configured to start the orchestrator.
+
+| Job | Tasks | Result |
+|---|---|---|
+| `shopstream_orchestrator` (master) | streaming → DLT → batch → freshness | ✅ success |
+| `shopstream_batch` | 16 (Bronze → Silver CDC/SCD2 → Gold → integrity, anomaly, freshness re-check → **DQ gate** → serve to Azure SQL) | ✅ 16/16 |
+| `shopstream_streaming` | Event Hubs (native + Kafka) → Bronze → Silver → Gold windows | ✅ 4/4 |
+| `shopstream-dlt` pipeline | Bronze → Silver → Gold flows | ✅ |
+| Ops jobs | freshness, maintenance (backup + OPTIMIZE/VACUUM), restore drill, GDPR erasure | ✅ |
+| Integration tests | SCD2 and MERGE tests on Databricks | ✅ |
+
+**Volumes after the run**
+
+| Layer | Table | Rows |
+|---|---|---|
+| Bronze | `kafka_clickstream` / `kafka_cdc` / `kafka_clickstream_avro` | 1,182,237 / 849,389 / 365,906 |
+| Bronze | `azsql_inventory_movements` / `reviews` / `eh_weather` | 201,000 / 49,317 / 4,480 |
+| Silver | `clickstream` / `orders` / `order_items` | 1,135,304 / 111,469 / 266,510 |
+| Silver | `customers_scd2` / `products_scd2` | 10,418 / 6,944 |
+| Gold | `fact_order_items` / `order_status_history` / `user_sessions` | 172,700 / 158,867 / 96,572 |
+
+**DQ gate on the final run:** SCD2 overlaps 0, PK duplicates 0, unknown-customer facts 0 %, CDF duplicates 0, negative revenue 0, open critical alerts 0 → Gold published. Integrity checks: Kafka offset gaps 0 and repeated messages 0 on every topic.
+
+**Defects found by the first cloud deployment and fixed in this repository**
+
+| Defect | Fix |
+|---|---|
+| Debezium incremental-snapshot events carry no LSN, so the SCD2 merge ordered them before older changes and inverted validity windows (caught by the DQ gate) | snapshot reads only seed keys that have no real change; SCD1 accepts updates to snapshot-seeded rows |
+| CDC resync could roll rows back to an older snapshot | apply a snapshot row only if no real change happened after it; `MERGE` instead of `UPDATE` |
+| Liquid clustering on a `BOOLEAN` column is not supported | SCD2 tables clustered by business key |
+| First Azure SQL load wrote an untyped (`VOID`) watermark column that Delta cannot read back | typed watermark columns |
+| Column masks / row filters on pipeline tables block dedicated-mode job compute | PII masking and row-level security moved to secure serving-layer views |
+| DLT Kafka source had no SASL login; native Event Hubs needed a hub-level connection string | secrets read from Key Vault inside the pipeline; connection string built and validated from Key Vault |
+| A stale freshness alert kept blocking publishing after the data recovered | alerts auto-resolve; freshness is re-checked after the load, before the gate |
+| Backfills rewrite Silver and broke downstream streams | `skipChangeCommits` on downstream readers; derived streams recompute when a source is rebuilt |
+
 ## Data quality and observability
 
 ```mermaid
