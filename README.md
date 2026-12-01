@@ -26,6 +26,10 @@
 
 </div>
 
+<p align="center">
+  <img src="docs/images/architecture.png" alt="ShopStream architecture" width="100%"/>
+</p>
+
 ---
 
 ## Executive summary
