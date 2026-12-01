@@ -24,7 +24,7 @@ def start(df, name, mode="append"):
         else w.trigger(availableNow=True)
     return w.toTable(f"{GOLD}.{name}")
 
-clicks = spark.readStream.table(f"{SILVER}.clickstream")
+clicks = spark.readStream.option("skipChangeCommits", "true").table(f"{SILVER}.clickstream")
 
 # COMMAND ----------
 

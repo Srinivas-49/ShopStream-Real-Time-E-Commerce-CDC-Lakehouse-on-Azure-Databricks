@@ -42,7 +42,7 @@ def merge_scd1(spark, changes, target, keys, cols):
         MERGE INTO {target} t
         USING scd1_source s
         ON {join_condition}
-        WHEN MATCHED AND s._seq > t._seq THEN UPDATE SET
+        WHEN MATCHED AND (t._seq IS NULL OR s._seq > t._seq) THEN UPDATE SET
             {update_list},
             t.is_deleted  = (s._op = 'd'),
             t._seq        = s._seq,
@@ -52,11 +52,21 @@ def merge_scd1(spark, changes, target, keys, cols):
     """)
 
 
-def merge_scd2(spark, changes, target, keys, tracked):
+def merge_scd2(spark, changes, target, keys, tracked, snapshot_is_authoritative=False):
     hash_input = [F.coalesce(F.col(c).cast("string"), F.lit("~")) for c in tracked]
     changes = changes.withColumn("_hash", F.sha2(F.concat_ws("|", *hash_input), 256))
 
-    oldest_first = Window.partitionBy(*keys).orderBy("_seq")
+    if snapshot_is_authoritative:
+        changes = changes.withColumn("_op", F.when(F.col("_op") == "r", "u").otherwise(F.col("_op")))
+    real = changes.filter("_op <> 'r'")
+    seed = (changes.filter("_op = 'r'")
+                   .join(real.select(*keys).distinct(), keys, "left_anti")
+                   .withColumn("_rn", F.row_number().over(
+                       Window.partitionBy(*keys).orderBy(F.col("_event_ts").desc())))
+                   .filter("_rn = 1").drop("_rn"))
+    changes = real.unionByName(seed)
+
+    oldest_first = Window.partitionBy(*keys).orderBy(F.col("_seq").asc_nulls_first())
     changes = changes.withColumn("change_no", F.row_number().over(oldest_first))
     rounds = changes.agg(F.max("change_no")).first()[0] or 0
 
@@ -64,7 +74,7 @@ def merge_scd2(spark, changes, target, keys, tracked):
         this_round = changes.filter(F.col("change_no") == round_no)
         already = spark.table(target).groupBy(*keys).agg(F.max("_seq").alias("_done_seq"))
         this_round = (this_round.join(already, keys, "left")
-                                .filter("_done_seq IS NULL OR _seq > _done_seq")
+                                .filter("_done_seq IS NULL OR (_seq > _done_seq AND _op <> 'r')")
                                 .drop("_done_seq"))
         this_round.createOrReplaceTempView("scd2_source")
         _classic_scd2_merge(this_round.sparkSession, target, keys, tracked)

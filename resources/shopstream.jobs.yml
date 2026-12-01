@@ -59,6 +59,7 @@ resources:
       timeout_seconds: 7200
       parameters:
         - { name: env, default: "${var.env}" }
+        - { name: api_base_url, default: "" }
       job_clusters:
         - job_cluster_key: batch_cluster
           new_cluster:
@@ -161,9 +162,15 @@ resources:
           job_cluster_key: batch_cluster
           notebook_task: { notebook_path: ../notebooks/26_pipeline_integrity_checks.py }
 
+        - task_key: freshness_recheck
+          depends_on: [{ task_key: gold_star_schema }, { task_key: gold_cdf_order_history }]
+          job_cluster_key: batch_cluster
+          notebook_task: { notebook_path: ../notebooks/20_freshness_checks.py }
+
         - task_key: dq_gate
           depends_on: [{ task_key: gold_star_schema }, { task_key: gold_cdf_order_history },
-                       { task_key: anomaly_detection }, { task_key: integrity_checks }]
+                       { task_key: anomaly_detection }, { task_key: integrity_checks },
+                       { task_key: freshness_recheck }]
           job_cluster_key: batch_cluster
           notebook_task: { notebook_path: ../notebooks/17_dq_gate.py }
 

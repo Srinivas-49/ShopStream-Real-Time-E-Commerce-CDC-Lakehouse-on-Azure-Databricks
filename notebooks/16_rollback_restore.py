@@ -22,6 +22,9 @@ spark.sql(f"""CREATE TABLE IF NOT EXISTS {OPS}.version_bookmarks (
 
 if action == "bookmark":
     for t in TABLES:
+        if not spark.catalog.tableExists(t):
+            print(f"skip {t}: not created yet (first deployment)")
+            continue
         v = spark.sql(f"DESCRIBE HISTORY {t} LIMIT 1").first()["version"]
         spark.sql(f"INSERT INTO {OPS}.version_bookmarks VALUES ('{name}', '{t}', {v}, current_timestamp())")
         print(f"bookmarked {t} @ v{v}")
@@ -40,4 +43,6 @@ if action == "restore_to_bookmark":
 # COMMAND ----------
 
 if action == "show":
-    display(spark.sql(f"DESCRIBE HISTORY {SILVER}.orders"))
+    if spark.catalog.tableExists(f"{SILVER}.orders"):
+        display(spark.sql(f"DESCRIBE HISTORY {SILVER}.orders"))
+    display(spark.sql(f"SELECT * FROM {OPS}.version_bookmarks ORDER BY created_at DESC LIMIT 50"))

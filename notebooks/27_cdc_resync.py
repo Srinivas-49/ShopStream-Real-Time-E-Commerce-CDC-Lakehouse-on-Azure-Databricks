@@ -3,7 +3,7 @@ import os
 import sys
 from datetime import datetime, timezone
 
-from pyspark.sql import functions as F
+from pyspark.sql import Window, functions as F
 
 sys.path.append(os.path.abspath("../src"))
 from shopstream.cdc import merge_scd1, merge_scd2, parse_debezium
@@ -40,17 +40,34 @@ for name in [t.strip() for t in dbutils.widgets.get("tables").split(",") if t.st
         if rows == 0:
             print(f"{name}: no snapshot rows after {SINCE} - did the snapshot run? skipped")
             continue
+        snapshot.select(key).distinct().createOrReplaceTempView("snapshot_keys")
+
+        newest_read = Window.partitionBy(key).orderBy(F.col("_event_ts").desc())
+        later_changes = (parse_debezium(spark.table(f"{BRONZE}.kafka_cdc")
+                                             .filter(F.col("topic") == f"cdc.public.{name}")
+                                             .filter(F.get_json_object("value", "$.op") != "r"), t["columns"])
+                         .withColumn(key, F.col(key).cast(t["cast"].get(key, "string")))
+                         .groupBy(key).agg(F.max("_event_ts").alias("_last_change_ts")))
+        snapshot = (snapshot.withColumn("_rn", F.row_number().over(newest_read)).filter("_rn = 1").drop("_rn")
+                            .join(later_changes, key, "left")
+                            .filter("_last_change_ts IS NULL OR _event_ts >= _last_change_ts")
+                            .drop("_last_change_ts"))
+        applied = snapshot.count()
+        print(f"{name}: {rows} snapshot rows, {applied} still newer than every real change")
+        applied_seq = spark.table(target).agg(F.max("_seq")).first()[0] or 0
+        snapshot = snapshot.withColumn("_seq", F.coalesce(F.col("_seq"), F.lit(applied_seq + 1)))
         snapshot_seq = snapshot.agg(F.min("_seq")).first()[0]
 
-        sql_with_retry(spark, f"UPDATE {target} SET _seq = {snapshot_seq - 1} WHERE _seq >= {snapshot_seq}")
+        sql_with_retry(spark, f"""
+            MERGE INTO {target} t USING (SELECT {snapshot_seq} AS pos) s ON t._seq >= s.pos
+            WHEN MATCHED THEN UPDATE SET t._seq = s.pos - 1""")
 
         if t["mode"] == "scd1":
             other_columns = [c for c in t["columns"] if c != key]
             merge_scd1(spark, snapshot, target, [key], other_columns)
         else:
-            merge_scd2(spark, snapshot, target, [key], t["tracked"])
+            merge_scd2(spark, snapshot, target, [key], t["tracked"], snapshot_is_authoritative=True)
 
-        snapshot.select(key).distinct().createOrReplaceTempView("snapshot_keys")
         if t["mode"] == "scd1":
             sql_with_retry(spark, f"""
                 MERGE INTO {target} tgt USING snapshot_keys s ON tgt.{key} = s.{key}

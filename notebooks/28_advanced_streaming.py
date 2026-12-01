@@ -17,16 +17,31 @@ spark.conf.set("spark.sql.streaming.stateStore.providerClass",
                "com.databricks.sql.streaming.state.RocksDBStateStoreProvider")
 
 def run_once(df, name, mode="append"):
-    query = (df.writeStream.outputMode(mode)
-             .option("checkpointLocation", f"{CHECKPOINTS}/adv_{name}")
-             .trigger(availableNow=True)
-             .toTable(f"{GOLD}.{name}"))
-    query.awaitTermination()
-    return query
+    checkpoint = f"{CHECKPOINTS}/adv_{name}"
+
+    def start():
+        query = (df.writeStream.outputMode(mode)
+                 .option("checkpointLocation", checkpoint)
+                 .trigger(availableNow=True)
+                 .toTable(f"{GOLD}.{name}"))
+        query.awaitTermination()
+        return query
+
+    if not spark.catalog.tableExists(f"{GOLD}.{name}"):
+        dbutils.fs.rm(checkpoint, True)
+    try:
+        return start()
+    except Exception as e:
+        if "DIFFERENT_DELTA_TABLE_READ_BY_STREAMING_SOURCE" not in str(e):
+            raise
+        print(f"{name}: a source table was rebuilt - recomputing from scratch")
+        dbutils.fs.rm(checkpoint, True)
+        spark.sql(f"DROP TABLE IF EXISTS {GOLD}.{name}")
+        return start()
 
 # COMMAND ----------
 
-clicks = spark.readStream.table(f"{SILVER}.clickstream")
+clicks = spark.readStream.option("skipChangeCommits", "true").table(f"{SILVER}.clickstream")
 products = spark.table(f"{GOLD}.dim_product").filter("is_current AND product_sk <> -1") \
                 .select("product_id", "category", "list_price")
 
@@ -39,7 +54,7 @@ run_once(enriched, "clicks_enriched")
 
 spark.conf.set("spark.sql.streaming.multipleWatermarkPolicy", "min")
 
-purchase_clicks = (spark.readStream.table(f"{SILVER}.clickstream")
+purchase_clicks = (spark.readStream.option("skipChangeCommits", "true").table(f"{SILVER}.clickstream")
                    .filter("event_type = 'purchase' AND customer_id IS NOT NULL")
                    .select("event_id", F.col("customer_id").alias("click_customer"), "event_ts")
                    .withWatermark("event_ts", "10 minutes"))
@@ -93,7 +108,7 @@ def detect_abandoned_cart(key, events, state):
     state.update((had_cart, had_purchase, customer_id, last_ts))
     state.setTimeoutTimestamp(last_ts + 30 * 60 * 1000)
 
-sessions = (spark.readStream.table(f"{SILVER}.clickstream")
+sessions = (spark.readStream.option("skipChangeCommits", "true").table(f"{SILVER}.clickstream")
             .select("session_id", "customer_id", "event_type", "event_ts",
                     (F.unix_timestamp("event_ts") * 1000).alias("event_ms"))
             .withWatermark("event_ts", "10 minutes"))
@@ -109,7 +124,7 @@ run_once(abandoned.withColumn("last_event_at", (F.col("last_event_ms") / 1000).c
 
 # COMMAND ----------
 
-late = (spark.readStream.table(f"{SILVER}.clickstream")
+late = (spark.readStream.option("skipChangeCommits", "true").table(f"{SILVER}.clickstream")
         .withColumn("lateness_minutes", (F.unix_timestamp("_processed_at") - F.unix_timestamp("event_ts")) / 60)
         .filter("lateness_minutes > 10")
         .select("event_id", "event_ts", "_processed_at", "lateness_minutes", "event_type", "device", "price"))
@@ -198,7 +213,7 @@ def write_batch_exactly_once(batch_df, batch_id):
     finally:
         conn.close()
 
-kpis = (spark.readStream.table(f"{SILVER}.clickstream").withWatermark("event_ts", "10 minutes")
+kpis = (spark.readStream.option("skipChangeCommits", "true").table(f"{SILVER}.clickstream").withWatermark("event_ts", "10 minutes")
         .groupBy(F.window("event_ts", "5 minutes").start.alias("window_start"), "event_type")
         .agg(F.count("*").alias("events")))
 (kpis.writeStream.outputMode("update").foreachBatch(write_batch_exactly_once)

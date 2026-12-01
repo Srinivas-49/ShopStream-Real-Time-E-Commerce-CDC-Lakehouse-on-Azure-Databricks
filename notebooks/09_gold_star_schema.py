@@ -142,6 +142,23 @@ spark.sql(f"""INSERT OVERWRITE {G}.agg_daily_sales
   WHERE f.status <> 'CANCELLED'
   GROUP BY ALL""")
 
+recon = spark.sql(f"""
+  SELECT count(*)                                                     AS fact_rows,
+         count_if(f.status = 'CANCELLED')                             AS cancelled,
+         count_if(f.status IS NULL)                                   AS status_null,
+         count_if(d.date_key IS NULL)                                 AS no_date_match,
+         count_if(p.product_sk IS NULL)                               AS no_product_match,
+         count_if(c.customer_sk IS NULL)                              AS no_customer_match,
+         min(f.date_key) AS min_date_key, max(f.date_key) AS max_date_key
+  FROM {G}.fact_order_items f
+  LEFT JOIN {G}.dim_date d     ON d.date_key = f.date_key
+  LEFT JOIN {G}.dim_product p  ON p.product_sk = f.product_sk
+  LEFT JOIN {G}.dim_customer c ON c.customer_sk = f.customer_sk""").first().asDict()
+recon["agg_rows"] = spark.table(f"{G}.agg_daily_sales").count()
+print("agg_daily_sales reconciliation:", recon)
+log_run(spark, OPS, "gold", "agg_daily_sales", "SUCCESS" if recon["agg_rows"] > 0 or recon["fact_rows"] == 0 else "FAILED",
+        datetime.now(timezone.utc), rows_in=recon["fact_rows"], rows_out=recon["agg_rows"], details=recon)
+
 # COMMAND ----------
 
 if spark.catalog.tableExists(f"{S}.stores"):

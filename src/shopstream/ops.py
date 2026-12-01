@@ -40,8 +40,8 @@ def raise_alert(spark, OPS, source, severity, subject, details=None, dedup_key=N
     key = dedup_key or f"{source}:{subject}"
     already_open = spark.sql(f"""
         SELECT count(*) FROM {OPS}.alerts
-        WHERE dedup_key = '{key}' AND NOT acknowledged
-          AND created_at > current_timestamp() - INTERVAL 24 HOURS""").first()[0]
+        WHERE dedup_key = :key AND NOT acknowledged
+          AND created_at > current_timestamp() - INTERVAL 24 HOURS""", args={"key": key}).first()[0]
     if already_open:
         print(f"(alert already open, not repeated) {subject}")
         return
@@ -50,6 +50,12 @@ def raise_alert(spark, OPS, source, severity, subject, details=None, dedup_key=N
     (spark.createDataFrame(row, spark.table(f"{OPS}.alerts").schema)
           .write.format("delta").mode("append").saveAsTable(f"{OPS}.alerts"))
     print(f"ALERT [{severity}] {source}: {subject}")
+
+
+
+def resolve_alerts(spark, OPS, dedup_key):
+    spark.sql(f"""UPDATE {OPS}.alerts SET acknowledged = true
+                  WHERE dedup_key = :key AND NOT acknowledged""", args={"key": dedup_key})
 
 
 WRITE_CONFLICTS = (

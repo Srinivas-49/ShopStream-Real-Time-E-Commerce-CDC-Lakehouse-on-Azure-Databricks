@@ -144,8 +144,8 @@ for src in SOURCES:
         is_deleted = (F.col("_ct_operation") == "D") if "_ct_operation" in df.columns else F.lit(False)
         df = (df.withColumn("_is_deleted", is_deleted)
                 .withColumn("_source_table", F.lit(table))
-                .withColumn("_watermark_from", F.lit(old_wm))
-                .withColumn("_watermark_to", F.lit(new_wm))
+                .withColumn("_watermark_from", F.lit(old_wm).cast("string"))
+                .withColumn("_watermark_to", F.lit(new_wm).cast("string"))
                 .withColumn("_extracted_at", F.current_timestamp())
                 .withColumn("_run_id", F.lit(RUN_ID)))
 

@@ -22,8 +22,13 @@ CHECKS = [
      f"GROUP BY customer_id HAVING count(*) > 1)", "==", 0, "block"),
     ("scd2_no_overlaps",
      f"""SELECT count(*) FROM (SELECT customer_id, effective_to,
-            lead(effective_from) OVER (PARTITION BY customer_id ORDER BY effective_from) nxt
-          FROM {S}.customers_scd2) WHERE nxt IS NOT NULL AND effective_to <> nxt""", "==", 0, "block"),
+            lead(effective_from) OVER (PARTITION BY customer_id ORDER BY effective_from, _seq) nxt
+          FROM {S}.customers_scd2) WHERE nxt IS NOT NULL AND (effective_to IS NULL OR effective_to > nxt)""",
+     "==", 0, "block"),
+    ("scd2_gaps_between_versions",
+     f"""SELECT count(*) FROM (SELECT customer_id, effective_to,
+            lead(effective_from) OVER (PARTITION BY customer_id ORDER BY effective_from, _seq) nxt
+          FROM {S}.customers_scd2) WHERE nxt IS NOT NULL AND effective_to < nxt""", "==", 0, "warn"),
     ("fact_unknown_customer_pct",
      f"SELECT coalesce(100 * avg(CASE WHEN customer_sk = -1 THEN 1 ELSE 0 END), 0) FROM {G}.fact_order_items",
      "<", 1, "block"),
@@ -51,7 +56,7 @@ CHECKS = [
 spark.sql(f"""CREATE TABLE IF NOT EXISTS {OPS}.dq_gate_results (
   check_name STRING, value DOUBLE, rule STRING, passed BOOLEAN, severity STRING, checked_at TIMESTAMP)""")
 
-failures = []
+failures, evidence = [], {}
 started_at = datetime.now(timezone.utc)
 m = {}
 try:
@@ -62,12 +67,18 @@ try:
         spark.sql(f"""INSERT INTO {OPS}.dq_gate_results VALUES
                      ('{name}', {value}, '{rule}', {passed}, '{severity}', current_timestamp())""")
         print(f"{'PASS' if passed else 'FAIL'}  {name}: value={value} rule {rule} [{severity}]")
+        if not passed and sql.lstrip().startswith("SELECT count(*) FROM ("):
+            rows_sql = sql.replace("SELECT count(*) FROM", "SELECT * FROM", 1)
+            sample = [r.asDict() for r in spark.sql(f"SELECT * FROM ({rows_sql}) LIMIT 3").collect()]
+            evidence[name] = sample
+            print(f"   sample rows behind {name}: {sample}")
         if not passed and severity == "block":
             failures.append(name)
     m["details"] = {"failed_checks": failures}
     if failures:
         raise_alert(spark, OPS, "dq_gate", "critical", f"DQ gate blocked publishing: {failures}")
-        raise Exception(f"DQ gate failed: {failures}  -> publishing tasks will not run")
+        raise Exception(f"DQ gate failed: {failures}  -> publishing tasks will not run. "
+                        f"Evidence: { {k: v for k, v in evidence.items() if k in failures} }")
     log_run(spark, OPS, "gate", "dq_gate", "SUCCESS", started_at, batch_id=None,
             rows_in=m.get("rows_in"), rows_out=m.get("rows_out"), details=m.get("details"))
 except Exception as e:

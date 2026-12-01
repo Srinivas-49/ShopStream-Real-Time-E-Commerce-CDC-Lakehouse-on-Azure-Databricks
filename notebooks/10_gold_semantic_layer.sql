@@ -3,6 +3,12 @@ USE CATALOG shopstream_dev;
 
 -- COMMAND ----------
 
+ALTER TABLE silver.customers_scd2 ALTER COLUMN email DROP MASK;
+ALTER TABLE silver.customers_scd2 ALTER COLUMN phone DROP MASK;
+ALTER TABLE gold.agg_daily_sales DROP ROW FILTER;
+
+-- COMMAND ----------
+
 CREATE OR REPLACE VIEW gold.v_sales AS
 SELECT
   f.order_id                AS `Order ID`,
@@ -63,8 +69,12 @@ RETURN CASE WHEN is_account_group_member('pii-readers') THEN email
 CREATE OR REPLACE FUNCTION gold.mask_phone(phone STRING)
 RETURN CASE WHEN is_account_group_member('pii-readers') THEN phone ELSE '***-****' END;
 
-ALTER TABLE silver.customers_scd2 ALTER COLUMN email SET MASK gold.mask_email;
-ALTER TABLE silver.customers_scd2 ALTER COLUMN phone SET MASK gold.mask_phone;
+
+CREATE OR REPLACE VIEW gold.v_customers_secure AS
+SELECT customer_sk, customer_id, first_name, last_name,
+       gold.mask_email(email) AS email, gold.mask_phone(phone) AS phone,
+       city, country, segment, effective_from, effective_to, is_current
+FROM gold.dim_customer;
 
 -- COMMAND ----------
 
@@ -73,7 +83,8 @@ RETURN is_account_group_member('global-analysts')
     OR (country = 'IN' AND is_account_group_member('analysts-india'))
     OR (country = 'US' AND is_account_group_member('analysts-us'));
 
-ALTER TABLE gold.agg_daily_sales SET ROW FILTER gold.country_filter ON (country);
+CREATE OR REPLACE VIEW gold.v_daily_sales_secure AS
+SELECT * FROM gold.agg_daily_sales WHERE gold.country_filter(country);
 
 -- COMMAND ----------
 
@@ -94,4 +105,5 @@ ORDER BY event_time DESC LIMIT 50;
 -- COMMAND ----------
 
 ALTER TABLE gold.fact_order_items ALTER COLUMN order_item_id SET NOT NULL;
+ALTER TABLE gold.fact_order_items DROP CONSTRAINT IF EXISTS pk_fact_order_items;
 ALTER TABLE gold.fact_order_items ADD CONSTRAINT pk_fact_order_items PRIMARY KEY (order_item_id);

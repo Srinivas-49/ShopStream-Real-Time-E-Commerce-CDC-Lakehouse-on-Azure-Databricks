@@ -4,7 +4,14 @@ from pyspark.sql import functions as F
 
 CATALOG = spark.conf.get("shopstream.catalog", "shopstream_dev")
 LANDING = f"/Volumes/{CATALOG}/bronze/landing"
-KAFKA_BOOTSTRAP = spark.conf.get("shopstream.kafka_bootstrap")
+SCOPE = spark.conf.get("shopstream.secret_scope", "shopstream-kv")
+KAFKA_OPTIONS = {
+    "kafka.bootstrap.servers": dbutils.secrets.get(SCOPE, "kafka-bootstrap"),
+    "kafka.security.protocol": "SASL_SSL",
+    "kafka.sasl.mechanism": "PLAIN",
+    "kafka.sasl.jaas.config": dbutils.secrets.get(SCOPE, "kafka-sasl-jaas"),
+    "failOnDataLoss": "false",
+}
 
 # COMMAND ----------
 
@@ -12,7 +19,7 @@ KAFKA_BOOTSTRAP = spark.conf.get("shopstream.kafka_bootstrap")
            table_properties={"quality": "bronze"})
 def bronze_clickstream():
     return (spark.readStream.format("kafka")
-            .option("kafka.bootstrap.servers", KAFKA_BOOTSTRAP)
+            .options(**KAFKA_OPTIONS)
             .option("subscribe", "clickstream")
             .option("startingOffsets", "earliest")
             .option("maxOffsetsPerTrigger", 50000)
@@ -23,7 +30,7 @@ def bronze_clickstream():
 @dlt.table(name="dlt_bronze_cdc", comment="Debezium CDC events for all tables")
 def bronze_cdc():
     return (spark.readStream.format("kafka")
-            .option("kafka.bootstrap.servers", KAFKA_BOOTSTRAP)
+            .options(**KAFKA_OPTIONS)
             .option("subscribePattern", r"cdc\.public\..*")
             .option("startingOffsets", "earliest")
             .load()

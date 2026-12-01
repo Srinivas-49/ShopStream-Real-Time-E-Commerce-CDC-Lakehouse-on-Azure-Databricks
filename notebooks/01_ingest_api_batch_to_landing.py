@@ -19,7 +19,8 @@ LANDING = f"/Volumes/{CATALOG}/bronze/landing"
 SCOPE = "shopstream-kv"
 ensure_ops_tables(spark, OPS)
 
-API_BASE = dbutils.secrets.get(SCOPE, "shop-api-base-url")
+dbutils.widgets.text("api_base_url", "")
+API_BASE = dbutils.widgets.get("api_base_url").rstrip("/") or dbutils.secrets.get(SCOPE, "shop-api-base-url")
 API_KEY = dbutils.secrets.get(SCOPE, "shop-api-key")
 RUN_TS = datetime.now(timezone.utc).isoformat(timespec="seconds")
 DAY = RUN_TS[:10]

@@ -39,14 +39,14 @@ spark.sql(f"""CREATE TABLE IF NOT EXISTS {SILVER}.customers_scd2 (
   customer_id INT NOT NULL, first_name STRING, last_name STRING, email STRING, phone STRING,
   city STRING, country STRING, segment STRING,
   _hash STRING, effective_from TIMESTAMP, effective_to TIMESTAMP, is_current BOOLEAN, _seq BIGINT)
-  CLUSTER BY (customer_id, is_current) TBLPROPERTIES (delta.enableChangeDataFeed = true)""")
+  CLUSTER BY (customer_id) TBLPROPERTIES (delta.enableChangeDataFeed = true)""")
 
 spark.sql(f"""CREATE TABLE IF NOT EXISTS {SILVER}.products_scd2 (
   product_sk BIGINT GENERATED ALWAYS AS IDENTITY,
   product_id INT NOT NULL, sku STRING, name STRING, category STRING, price DECIMAL(10,2),
   currency STRING, is_active BOOLEAN,
   _hash STRING, effective_from TIMESTAMP, effective_to TIMESTAMP, is_current BOOLEAN, _seq BIGINT)
-  CLUSTER BY (product_id, is_current) TBLPROPERTIES (delta.enableChangeDataFeed = true)""")
+  CLUSTER BY (product_id) TBLPROPERTIES (delta.enableChangeDataFeed = true)""")
 
 # COMMAND ----------
 

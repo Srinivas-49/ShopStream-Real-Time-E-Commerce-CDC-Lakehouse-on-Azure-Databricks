@@ -11,7 +11,7 @@ resources:
       photon: true
       configuration:
         shopstream.catalog: ${var.catalog}
-        shopstream.kafka_bootstrap: ${var.kafka_bootstrap}
+        shopstream.secret_scope: shopstream-kv
       libraries:
         - notebook:
             path: ../notebooks/15_dlt_pipeline.py

@@ -5,7 +5,7 @@ import sys
 from datetime import datetime, timezone
 
 sys.path.append(os.path.abspath("../src"))
-from shopstream.ops import ensure_ops_tables, log_run, raise_alert
+from shopstream.ops import ensure_ops_tables, log_run, raise_alert, resolve_alerts
 
 dbutils.widgets.text("env", "dev")
 CATALOG = f"shopstream_{dbutils.widgets.get('env')}"
@@ -54,6 +54,8 @@ for sla in FRESHNESS:
                     f"{sla['table']} is {age} (limit {sla['max_minutes']} min)",
                     {"table": sla["table"], "status": status, "minutes_old": minutes_old},
                     dedup_key=f"freshness:{sla['table']}")
+    else:
+        resolve_alerts(spark, OPS, f"freshness:{sla['table']}")
     print(f"{status:8} {sla['table']:30} {minutes_old if minutes_old is not None else '-'} / {sla['max_minutes']} min")
 
 (spark.createDataFrame(results, spark.table(f"{OPS}.freshness_results").schema)
