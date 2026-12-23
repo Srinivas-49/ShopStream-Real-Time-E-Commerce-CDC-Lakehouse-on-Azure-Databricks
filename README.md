@@ -17,6 +17,7 @@
 ![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
+[**System design**](docs/SYSTEM_DESIGN.md) ·
 [Executive summary](#executive-summary) ·
 [Architecture](#reference-architecture) ·
 [Guarantees](#correctness-guarantees) ·
@@ -29,6 +30,14 @@
 <p align="center">
   <img src="docs/images/architecture.png" alt="ShopStream architecture" width="100%"/>
 </p>
+
+---
+
+## System design
+
+<p align="center"><img src="docs/images/system_design.svg" alt="System design" width="100%"/></p>
+
+> 📐 **[Read the full system design →](docs/SYSTEM_DESIGN.md)**: TL;DR, requirements and SLOs, capacity planning, consistency model, failure-mode analysis, threat model, scaling roadmap and design trade-offs.
 
 ---
 
